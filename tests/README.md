@@ -19,7 +19,12 @@ node tests/voice-verdict.test.js   # الحكم النهائيّ متطابقٌ 
 node tests/flows.test.js           # جولة الحفظ والمراجعة عبر أزرارها، قبل وبعد   (يحتاج :9192)
 node tests/recite-diff.test.js     # «سمِّع على الصفحة» متطابقةٌ حدثًا حدثًا       (يحتاج :9192)
 node tests/recite-mic.test.js      # ميكروفون «سمِّع على الصفحة»
+node tests/model-spelling.test.js  # المطابِق يقبل كلمات القرآن كلّها كما يكتبها نموذج التلاوة
+node tests/model-engine.test.js    # نموذج التلاوة محرّكًا: النموذج الحقيقيّ وتلاوةٌ حقيقية في الميكروفون
 ```
+
+`model-engine` يحتاج اتصالًا في أوّل تشغيل (Hugging Face وjsDelivr) وffmpeg، ويستعمل
+تلاوة الشيخ هاني الرفاعي من everyayah.com - قارئٌ لم يتدرّب عليه النموذج - مكان الميكروفون.
 
 كلّ اختبارٍ يطبع ✓/✗ لكلّ حالة، ويخرج برمزٍ غير الصفر إن فشل شيء.
 
