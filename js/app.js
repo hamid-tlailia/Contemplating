@@ -4289,7 +4289,7 @@ function commitRangeAddition(surahNumber, surahName, plan) {
 const SpeechRecognitionImpl = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 function voiceSupported() {
-  return !!SpeechRecognitionImpl || (state.voiceEngine === "model" && quranModelSupported());
+  return !!SpeechRecognitionImpl || (voiceEngine() === "model" && quranModelSupported());
 }
 
 // Speech recognition rarely returns words 1:1 with the reference text (it can
@@ -4798,12 +4798,33 @@ function quranModelSupported() {
     window.AudioWorkletNode && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 }
 
+// The engine that hears a recitation: the one chosen in the settings, and
+// for anyone who has not chosen, the Quran model wherever it can run - it is
+// the app's engine now; the browser's is the one to fall back on.
+function voiceEngine() {
+  if (state.voiceEngine === "model" || state.voiceEngine === "browser") return state.voiceEngine;
+  return quranModelSupported() ? "model" : "browser";
+}
+
 // Chosen, usable here, and not known to have failed to load on this visit.
 function quranModelChosen() {
-  return state.voiceEngine === "model" && quranModelSupported() && quranModel.state !== "failed";
+  return voiceEngine() === "model" && quranModelSupported() && quranModel.state !== "failed";
 }
 
 function onQuranModelChange(fn) { quranModel.listeners.add(fn); return () => quranModel.listeners.delete(fn); }
+
+// The first recitation with the model waits for its download: said, with how
+// far it has got, in the status line the reciter is looking at - and once it
+// is in, the line goes back to what it said.
+function showQuranModelDownload(setStatus, after) {
+  if (!quranModelChosen() || quranModel.state === "ready") return;
+  const say = () => {
+    if (quranModel.state === "loading") setStatus(`يُنزَّل نموذج التلاوة مرّةً واحدة (نحو ٢٢ ميغابايت)… ${Math.round(quranModel.progress * 100)}٪ — ثمّ يُفتح الميكروفون.`);
+    else { off(); if (quranModel.state === "ready") setStatus(after); }
+  };
+  const off = onQuranModelChange(say);
+  say();
+}
 function quranModelNotify() { quranModel.listeners.forEach((fn) => { try { fn(quranModel); } catch (e) { /* a listener's own problem */ } }); }
 
 // Downloads it once (it is kept in the browser's cache after that) and starts
@@ -4852,7 +4873,7 @@ function loadQuranModel() {
 function renderVoiceEngineNote() {
   const note = document.getElementById("voice-engine-note");
   if (!note) return;
-  if (state.voiceEngine !== "model") {
+  if (voiceEngine() !== "model") {
     note.textContent = "محرّك الإملاء في متصفّحك، على خوادم Google: يحتاج اتصالًا، ولم يُصنع للتلاوة.";
     return;
   }
@@ -4866,6 +4887,8 @@ function renderVoiceEngineNote() {
 
 // Chosen in an earlier visit: started quietly once the app has settled, so
 // the first recitation does not wait for it.
+// Only for someone who chose it: by default it downloads at the first
+// recitation, not on every phone that opens the app.
 function preloadQuranModel() {
   if (state.voiceEngine !== "model" || !quranModelSupported()) return;
   const go = () => loadQuranModel().catch(() => {});
@@ -4949,7 +4972,7 @@ const harakatModel = { worker: null, state: "idle", loading: null, progress: 0, 
 function onHarakatModelChange(fn) { harakatModel.listeners.add(fn); return () => harakatModel.listeners.delete(fn); }
 function harakatModelNotify() { harakatModel.listeners.forEach((fn) => { try { fn(harakatModel); } catch (e) { /* its own problem */ } }); }
 function harakatChosen() {
-  return !!state.harakatCheck && state.voiceEngine === "model" && quranModelSupported() && harakatModel.state !== "failed";
+  return !!state.harakatCheck && voiceEngine() === "model" && quranModelSupported() && harakatModel.state !== "failed";
 }
 function loadHarakatModel() {
   if (harakatModel.state === "ready") return Promise.resolve();
@@ -4995,7 +5018,7 @@ function harakatCall(msg, transfer) {
 function renderHarakatField() {
   const field = document.getElementById("harakat-field");
   const note = document.getElementById("harakat-note");
-  if (field) field.classList.toggle("hidden", !(quranModelSupported() && state.voiceEngine === "model"));
+  if (field) field.classList.toggle("hidden", !(quranModelSupported() && voiceEngine() === "model"));
   if (!note) return;
   const s = harakatModel.state;
   note.textContent = !state.harakatCheck
@@ -5373,9 +5396,11 @@ function startVoiceModalRecording() {
   voiceModalLiveTranscript = "";
   voiceModalReopens = 0;
   setVoiceMicState("resuming");
-  document.getElementById("voice-status-text").textContent = "اقرأ الآية، ثم اضغط الميكروفون مجددًا لإنهاء التسجيل";
+  const begin = "اقرأ الآية، ثم اضغط الميكروفون مجددًا لإنهاء التسجيل";
+  document.getElementById("voice-status-text").textContent = begin;
   startVoiceLive();
   openVoiceModalRecognition();
+  showQuranModelDownload((t) => { if (voiceModalShouldContinue) document.getElementById("voice-status-text").textContent = t; }, begin);
   voiceModalWatchdog = setInterval(checkVoiceModalRecognition, 1000);
 }
 
@@ -5431,6 +5456,13 @@ function openVoiceModalRecognition() {
   });
   recognition.onerror = mine((e) => {
     if (e.error === "aborted") return; // our own stop()/close() triggers this - not a real error
+    if (e.error === "quran-model-unavailable" && SpeechRecognitionImpl && voiceModalShouldContinue) {
+      // The model could not be downloaded: the browser's engine hears this
+      // recitation instead, without the reciter having to start again.
+      statusText.textContent = "تعذّر تنزيل نموذج التلاوة الآن — يُسمَّع بمحرّك المتصفّح.";
+      openVoiceModalRecognition();
+      return;
+    }
     if (VOICE_FATAL_ERRORS.has(e.error)) {
       // Let go of it entirely: the mic button decides start or stop by
       // whether there is a recognizer, and one left behind here made the
@@ -9603,6 +9635,7 @@ function startReciteListening() {
   reciteReopens = 0;
   setReciteStatus("جارٍ فتح الميكروفون…");
   openReciteRecognition();
+  showQuranModelDownload((t) => { if (reciteListening) setReciteStatus(t); }, "جارٍ فتح الميكروفون…");
   clearInterval(reciteWatchdog);
   reciteWatchdog = setInterval(checkReciteRecognition, 1000);
 }
@@ -9673,6 +9706,11 @@ function openReciteRecognition() {
   });
   recognition.onerror = mine((e) => {
     if (e.error === "aborted") return;
+    if (e.error === "quran-model-unavailable" && SpeechRecognitionImpl && reciteListening) {
+      setReciteStatus("تعذّر تنزيل نموذج التلاوة الآن — يُسمَّع بمحرّك المتصفّح.");
+      openReciteRecognition();
+      return;
+    }
     if (VOICE_FATAL_ERRORS.has(e.error)) {
       reciteListening = false;
       reciteWaking = false;
@@ -11885,7 +11923,7 @@ function syncSettingsSummaries() {
   // The select's own label ("30 آية في اليوم") is too long to sit beside the
   // heading, so the summary says the same thing in the space it has.
   const cap = state.reviewDailyCap ? `${state.reviewDailyCap} يوميًا` : "بلا سقف";
-  put("group-drill-value", `${vary} · ${cap}${state.voiceEngine === "model" ? " · نموذج التلاوة" : ""}`);
+  put("group-drill-value", `${vary} · ${cap}${voiceEngine() === "model" ? " · نموذج التلاوة" : ""}`);
 }
 
 function initSettingsPanel() {
@@ -11907,7 +11945,7 @@ function initSettingsPanel() {
   if (voiceEngineSelect) {
     const field = document.getElementById("voice-engine-field");
     if (field) field.classList.toggle("hidden", !quranModelSupported());
-    voiceEngineSelect.value = state.voiceEngine === "model" ? "model" : "browser";
+    voiceEngineSelect.value = voiceEngine();
     // The browser's engine is the only one where there is no other.
     const browserOption = voiceEngineSelect.querySelector('option[value="browser"]');
     if (browserOption) browserOption.disabled = !SpeechRecognitionImpl;
@@ -11964,7 +12002,7 @@ function initSettingsPanel() {
   if (voiceEngineSelect) voiceEngineSelect.addEventListener("change", () => {
     state.voiceEngine = voiceEngineSelect.value === "model" ? "model" : "browser";
     saveState();
-    if (state.voiceEngine === "model") {
+    if (voiceEngine() === "model") {
       // A failure on an earlier try is not held against a new choice.
       if (quranModel.state === "failed") quranModel.state = "idle";
       loadQuranModel().catch(() => {});

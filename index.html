@@ -289,14 +289,14 @@
           </select>
           <p class="muted">ما يزيد عن السقف لا يُلغى، بل يُؤجَّل ليأتيك في الأيام التالية حتى لا تتكدّس المراجعات دفعة واحدة.</p>
         </label>
-        <!-- Which engine hears a recitation. The browser's stays the default
-             until the Quran model has proved itself; shown only where the
-             model can run. -->
+        <!-- Which engine hears a recitation: the Quran model wherever it can
+             run, unless the browser's was chosen; shown only where the
+             model can run (elsewhere the browser's is the only one). -->
         <label class="settings-field hidden" id="voice-engine-field">
           محرّك التسميع
           <select id="voice-engine-select">
-            <option value="browser">محرّك المتصفّح (الحالي)</option>
-            <option value="model">نموذج التلاوة — تجريبي</option>
+            <option value="model">نموذج التلاوة (الافتراضي)</option>
+            <option value="browser">محرّك المتصفّح</option>
           </select>
           <p class="muted" id="voice-engine-note"></p>
         </label>

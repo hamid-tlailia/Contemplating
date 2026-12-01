@@ -126,6 +126,46 @@ const cases = {
     });
   },
 
+  "بلا اختيار: نموذج التلاوة هو المحرّك، والتنزيل الأوّل يُقال في النافذة، وإن تعذّر سمع المتصفّح التسجيلَ نفسه": async () => {
+    const browser = await chromium.launch();
+    // Nothing chosen (voiceEngine unset), and the fake browser engine there to fall back on.
+    const { page, errs } = await boot(browser, { ayahs: [[1, 1, 7]], ctxOptions: NET, state: { voiceEngine: null } });
+    const r = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+      const engine = voiceEngine(), kind = createVoiceRecognitionInstance().constructor.name;
+      const select = document.getElementById("voice-engine-select").value;
+      const preloaded = quranModel.state; // not downloaded at startup for anyone who did not choose it
+      window.__cb = [];
+      openVoiceModal("قُلْ هُوَ ٱللَّهُ أَحَدٌ", (a) => __cb.push(a), {});
+      await wait(50);
+      document.getElementById("btn-voice-mic").click();
+      const notes = [];
+      for (let i = 0; i < 80 && quranModel.state !== "ready"; i++) { await wait(100); notes.push(document.getElementById("voice-status-text").textContent); }
+      return { engine, kind, select, preloaded, during: notes.find((n) => /يُنزَّل نموذج التلاوة/.test(n)) || "", state: quranModel.state };
+    });
+    // The same with the download refused: the browser's engine takes the recording over.
+    const { page: p2, errs: e2 } = await boot(browser, { ayahs: [[1, 1, 7]], ctxOptions: NET, state: { voiceEngine: null } });
+    await p2.route(/huggingface\.co/, (x) => x.abort());
+    const f = await p2.evaluate(async () => {
+      const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+      window.__cb = [];
+      openVoiceModal("قُلْ هُوَ ٱللَّهُ أَحَدٌ", (a) => __cb.push(a), {});
+      await wait(50);
+      document.getElementById("btn-voice-mic").click();
+      for (let i = 0; i < 100 && !(window.__sr && voiceModalRecognition === window.__sr); i++) await wait(100);
+      const status = document.getElementById("voice-status-text").textContent;
+      __final("قل هو الله احد"); await wait(30);
+      document.getElementById("btn-voice-mic").click(); await wait(150);
+      document.getElementById("btn-voice-verify").click(); await wait(1100);
+      return { status, state: quranModel.state, cb: __cb };
+    });
+    await browser.close();
+    const unrelated = [...errs, ...e2].filter((e) => !/huggingface|ERR_FAILED|Failed to load resource/.test(e));
+    return { pass: r.engine === "model" && r.kind === "QuranModelRecognition" && r.select === "model" && r.preloaded === "idle" && /٪/.test(r.during) && r.state === "ready" &&
+      f.state === "failed" && /محرّك المتصفّح/.test(f.status) && f.cb[0] === 100 && !unrelated.length,
+      info: `المحرّك ${r.engine} (${r.kind}) · الإعدادات «${r.select}» · قبل التسميع ${r.preloaded} · «${r.during.slice(0, 50)}» — تعذّر: «${f.status.slice(0, 45)}» · نجح ${JSON.stringify(f.cb)}${unrelated.length ? " · " + unrelated : ""}` };
+  },
+
   "تعذّر التنزيل: يُسمَّع بمحرّك المتصفّح ويقول ذلك": async () => {
     const browser = await chromium.launch();
     // Blocked before the model is chosen, so nothing can have loaded it first.

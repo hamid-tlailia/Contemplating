@@ -74,11 +74,13 @@ async function boot(browser, { port = 9191, ayahs = [], state = {}, surahs = [],
   const all = [...new Set([...surahs, ...ayahs.map((x) => x[0])])];
   await page.route("**/v1/surah", (r) => r.fulfill({ json: { data: all.map((n) => { const d = SURAH(n); return { number: n, name: d.name, englishName: d.englishName, englishNameTranslation: "x", numberOfAyahs: d.numberOfAyahs, revelationType: d.revelationType }; }) } }));
   for (const n of all) await page.route(new RegExp(`/v1/surah/${n}/`), (r) => r.fulfill({ json: { data: SURAH(n) } }));
+  // The Quran model is the engine wherever it can run, unless another was
+  // chosen: a test that drives the fake engine chooses the browser's.
   if (fakeSR) await page.addInitScript(FAKE_SR);
   await page.addInitScript(([a, st]) => {
     localStorage.setItem("tadabbur_state_v1", JSON.stringify({ ayahs: a, activity: {}, points: 0, masteredCounts: {}, pointerRestored: true, ...st }));
     Object.defineProperty(navigator, "serviceWorker", { get: () => undefined });
-  }, [memorized(ayahs), state]);
+  }, [memorized(ayahs), fakeSR && !("voiceEngine" in state) ? { voiceEngine: "browser", ...state } : state]);
   await page.goto(`http://127.0.0.1:${port}/index.html`);
   await page.waitForTimeout(1200);
   return { page, ctx, errs };
