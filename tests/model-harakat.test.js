@@ -51,22 +51,27 @@ const cases = {
         return (await off.startRendering()).getChannelData(0).slice();
       };
       const out = { judged: 0, falseFlags: [], tried: 0, caught: 0, missed: [], fitA: [], fitC: [], flaggedC: 0, judgedC: 0,
-        droppedTried: 0, droppedCaught: 0, droppedMissed: [], judgedD: 0, flagsD: [] };
+        droppedTried: 0, droppedCaught: 0, droppedMissed: [], judgedD: 0, flagsD: [],
+        letters: 0, letterTried: 0, letterCaught: 0, letterMissed: [] };
+      const CONFUSED = { "ص": "سز", "س": "صز", "ز": "ذس", "ض": "دظ", "ظ": "ذز", "ذ": "زد", "ط": "ت", "ت": "ط", "ث": "س", "ق": "ك", "ك": "ق", "ح": "ه", "ه": "ح", "ع": "ء" };
       const audios = new Map();
       for (const rec of reciters) for (const [s, a] of refs) {
         const audio = await load(rec, s, a);
         audios.set(`${rec} ${s}:${a}`, audio);
         const real = await loadPhonetic(s);
+        // A first ayah is checked with al-Fatiha's basmala before it: its
+        // positions come after the basmala's.
+        const shift = a === 1 && s !== 1 ? (await loadPhonetic(1)).a["1"][0].length : 0;
         const A = await checkHarakat(audio, { surah: s, ayah: a });
         if (!A) continue;
         out.fitA.push(A.fit);
-        out.judged += A.judged;
+        out.judged += A.judged; out.letters += A.letters;
         // C: the audio against another ayah's reference - not this text, so
         // nothing in it may be judged.
         const other = refs[(refs.findIndex((x) => x[0] === s && x[1] === a) + 1) % refs.length];
         const C = await checkHarakat(audio, { surah: other[0], ayah: other[1] });
         if (C) { out.fitC.push(C.fit); out.judgedC += C.judged; out.flaggedC += C.flags.length; }
-        A.flags.forEach((f) => out.falseFlags.push(`${rec.split("_")[0]} ${s}:${a} w${f.word} ${f.letter}${f.want}→${f.heard} ${f.llr}`));
+        A.flags.forEach((f) => out.falseFlags.push(`${rec.split("_")[0]} ${s}:${a} w${f.word} ${f.kind === "letter" ? "" : f.letter}${f.want}→${f.heard} ${f.llr}`));
         // B: two vowels of this ayah's reference changed, one at a time.
         const [script, flat] = real.a[String(a)];
         const sites = [...script].map((c, p) => (V.includes(c) ? p : -1)).filter((p) => p >= 0 && p < script.length - 3);
@@ -87,7 +92,7 @@ const cases = {
           if (p === lastVowel) continue;
           out.tried++;
           const lo = Math.min(...words.filter(([ws]) => ws >= 0).map(([ws]) => ws));
-          if (B.flags.some((f) => f.pos + lo === p && f.heard === script[p])) out.caught++;
+          if (B.flags.some((f) => f.pos + lo === p + shift && f.heard === script[p])) out.caught++;
           else out.missed.push(`${rec.split("_")[0]} ${s}:${a} p${p} ${script[p]}→${wrong}`);
         }
         // B, dropped: a vowel the reference gains on a letter said with a
@@ -107,9 +112,34 @@ const cases = {
           if (B) {
             out.droppedTried++;
             const lo = Math.min(...words.filter(([ws]) => ws >= 0).map(([ws]) => ws));
-            if (B.flags.some((f) => f.pos + lo === q + 1 && f.heard === "")) out.droppedCaught++;
+            if (B.flags.some((f) => f.pos + lo === q + 1 + shift && f.heard === "")) out.droppedCaught++;
             else out.droppedMissed.push(`${rec.split("_")[0]} ${s}:${a} ${script.slice(q - 1, q + 2)}+${v}`);
           }
+        }
+      }
+      // B, letters: one letter of the reference made one it is mistaken for
+      // (ص→ز, as «الزراط») - the audio now holds the "wrong" letter, and it
+      // must be flagged as that letter, there.
+      for (const [key, audio] of audios) {
+        const [rec, sa] = key.split(" "); const [s, a] = sa.split(":").map(Number);
+        const real = await loadPhonetic(s);
+        const shift = a === 1 && s !== 1 ? (await loadPhonetic(1)).a["1"][0].length : 0;
+        const [script, flat] = real.a[String(a)];
+        const words = []; for (let i = 0; i < flat.length / 2; i++) words.push([flat[2 * i], flat[2 * i + 1]]);
+        const sites = [...script].map((c, q) => (CONFUSED[c] && script[q - 1] !== c && words.some(([ws, we]) => ws <= q && q < we) ? q : -1)).filter((q) => q >= 0);
+        for (let k = 0; k < 2 && sites.length; k++) {
+          const q = sites.splice(Math.floor(rnd() * sites.length), 1)[0];
+          let z = q; while (script[z + 1] === script[q]) z++;
+          const alts = CONFUSED[script[q]], c = alts[Math.floor(rnd() * alts.length)];
+          const changed = { ...real, a: { ...real.a, [String(a)]: [script.slice(0, q) + c.repeat(z - q + 1) + script.slice(z + 1), flat] } };
+          phoneticBySurah.set(s, Promise.resolve(changed));
+          const B = await checkHarakat(audio, { surah: s, ayah: a });
+          phoneticBySurah.set(s, Promise.resolve(real));
+          if (!B) continue;
+          out.letterTried++;
+          const lo = Math.min(...words.filter(([ws]) => ws >= 0).map(([ws]) => ws));
+          if (B.flags.some((f) => f.kind === "letter" && f.pos + lo === q + shift && f.heard === script[q])) out.letterCaught++;
+          else out.letterMissed.push(`${rec.split("_")[0]} ${s}:${a} ${script[q]}→${c}`);
         }
       }
       // D: an ayah found inside a stretch that also holds the end of the one
@@ -131,14 +161,16 @@ const cases = {
       return out;
     }, [RECITERS, REFS]);
     await browser.close();
-    const ffRate = r.falseFlags.length / Math.max(1, r.judged), catchRate = r.caught / Math.max(1, r.tried);
+    const ffRate = r.falseFlags.length / Math.max(1, r.judged + r.letters), catchRate = r.caught / Math.max(1, r.tried);
     // The lab's figures were 0.02 % and 98.7 %; a little room either way.
     const q = (v) => { v = v.filter((x) => x != null).sort((a, b) => a - b); return v.length ? `${v[0]}…${v[Math.floor(v.length / 2)]}…${v[v.length - 1]}` : "-"; };
     console.log(`   الملاءمة: الآية نفسها ${q(r.fitA)} · آيةٌ أخرى ${q(r.fitC)} (فُحص فيها ${r.judgedC}، ونُبّه ${r.flaggedC})`);
     const dropRate = r.droppedCaught / Math.max(1, r.droppedTried), dRate = r.flagsD.length / Math.max(1, r.judgedD);
     console.log(`   حركةٌ متروكة: التُقطت ${r.droppedCaught}/${r.droppedTried} (${(dropRate * 100).toFixed(1)}٪)${r.droppedMissed.length ? ` [فاتت: ${r.droppedMissed.slice(0, 6).join(" | ")}]` : ""}`);
+    const letterRate = r.letterCaught / Math.max(1, r.letterTried);
+    console.log(`   الحروف: فُحص ${r.letters} حرفًا · حرفٌ مُبدل التُقط ${r.letterCaught}/${r.letterTried} (${(letterRate * 100).toFixed(1)}٪)${r.letterMissed.length ? ` [فات: ${r.letterMissed.slice(0, 6).join(" | ")}]` : ""}`);
     console.log(`   آيةٌ بين جارتيها: فُحصت ${r.judgedD} حركة · إنذار ${r.flagsD.length}${r.flagsD.length ? ` [${r.flagsD.slice(0, 4).join(" | ")}]` : ""}`);
-    return { pass: r.judged >= 400 && ffRate <= 0.005 && catchRate >= 0.9 && dropRate >= 0.8 && r.judgedD >= 100 && dRate <= 0.005 && r.flaggedC === 0 && !errs.length,
+    return { pass: r.judged >= 400 && r.letters >= 250 && letterRate >= 0.9 && ffRate <= 0.005 && catchRate >= 0.9 && dropRate >= 0.8 && r.judgedD >= 100 && dRate <= 0.005 && r.flaggedC === 0 && !errs.length,
       info: `حركات فُحصت ${r.judged} · إنذار خاطئ ${r.falseFlags.length} (${(ffRate * 100).toFixed(2)}٪)${r.falseFlags.length ? ` [${r.falseFlags.slice(0, 4).join(" | ")}]` : ""} · مُبدلة التُقطت ${r.caught}/${r.tried} (${(catchRate * 100).toFixed(1)}٪)${r.missed.length ? ` [فاتت: ${r.missed.slice(0, 4).join(" | ")}]` : ""} · متروكة ${r.droppedCaught}/${r.droppedTried}${errs.length ? " · " + errs : ""}` };
   },
 
@@ -182,7 +214,7 @@ const cases = {
     })();
     const clean = await run(false), changed = await run(true);
     const pass = /100%/.test(clean.score) && /لم يُسمع فيها خطأ/.test(clean.harakat) && clean.cb[0] === 100 &&
-      /100%/.test(changed.score) && /ٱلْحَمْدُ/.test(changed.harakat) && /فتحة/.test(changed.harakat) && changed.marked.length === 1 && changed.open && changed.next && !changed.cb.length &&
+      /100%/.test(changed.score) && /ٱلْحَمْدُ/.test(changed.harakat) && /مفتوحةً/.test(changed.harakat) && changed.marked.length === 1 && changed.open && changed.next && !changed.cb.length &&
       !clean.errs.length && !changed.errs.length;
     return { pass, info: `صحيح: «${clean.score}» · «${clean.harakat.slice(0, 40)}» · نجح ${JSON.stringify(clean.cb)} — مُبدل: «${changed.score}» · «${changed.harakat.slice(0, 90)}» · مُعلَّم ${JSON.stringify(changed.marked)} · ينتظر «تابع» ${changed.next}${[...clean.errs, ...changed.errs].length ? " · " + [...clean.errs, ...changed.errs] : ""}` };
   },
@@ -201,19 +233,30 @@ cases["«سمِّع على الصفحة»: الحركات تُفحص آيةً آ
       const real = await loadPhonetic(1);
       const [script, flat] = real.a["2"];
       const p = script.indexOf("َ", script.indexOf("ح"));
-      phoneticBySurah.set(1, Promise.resolve({ ...real, a: { ...real.a, "2": [script.slice(0, p) + "ُ" + script.slice(p + 1), flat] } }));
+      // And ٱلصِّرَٰطَ: its ص (doubled) made a ز - «الزراط» is what the reference now says.
+      const [s6, f6] = real.a["6"];
+      phoneticBySurah.set(1, Promise.resolve({ ...real, a: { ...real.a, "2": [script.slice(0, p) + "ُ" + script.slice(p + 1), flat], "6": [s6.replace("صص", "زز"), f6] } }));
       switchTab("review"); await wait(200);
       openReciteSession({ kind: "surah", surah: 1, from: 1, to: 7 }); await wait(300);
       document.getElementById("btn-recite-start").click(); await wait(200);
       document.getElementById("btn-recite-mic").click();
-      for (let t = 0; t < 70 && document.getElementById("recite-summary").classList.contains("hidden"); t++) await wait(1000);
+      // The correcting line, as the page is recited.
+      const live = new Set();
+      for (let t = 0; t < 280 && document.getElementById("recite-summary").classList.contains("hidden"); t++) {
+        await wait(250);
+        const fx = document.getElementById("recite-fix");
+        if (fx && !fx.classList.contains("hidden")) live.add(fx.textContent);
+      }
       for (let t = 0; t < 30 && !document.querySelector(".recite-harakat-list"); t++) await wait(500);
       const marked = [...document.querySelectorAll(".recite-slot.recite-harakat")].map((el) => reciteFlat[reciteSlotEls.indexOf(el)].w);
-      return { done: !document.getElementById("recite-summary").classList.contains("hidden"), stumbles: reciteStumbles.size, checked: reciteHarakatSeen.size, marked,
+      return { done: !document.getElementById("recite-summary").classList.contains("hidden"), stumbles: reciteStumbles.size, checked: reciteHarakatSeen.size, marked, live: [...live],
+        want: [quranWords(state.ayahs["1:2"].text)[0], quranWords(state.ayahs["1:6"].text)[1]],
         summary: (document.querySelector(".recite-harakat-list") || {}).textContent || "" };
     });
-    return { pass: r.done && !r.stumbles && r.checked === 7 && r.marked.length === 1 && r.marked[0] === "ٱلْحَمْدُ" && /فتحة/.test(r.summary) && !errs.length,
-      info: `انتهت ${r.done} · تعثّر ${r.stumbles} · آيات فُحصت ${r.checked} · مُعلَّم ${JSON.stringify(r.marked)} · «${r.summary.replace(/\s+/g, " ").slice(0, 90)}»${errs.length ? " · " + errs : ""}` };
+    const liveText = r.live.join(" | ");
+    return { pass: r.done && !r.stumbles && r.checked === 7 && JSON.stringify(r.marked) === JSON.stringify(r.want) && /مفتوحةً/.test(r.summary) &&
+        /الصاد «ص» مكان الزاي «ز»/.test(r.summary) && /ٱلْحَمْدُ/.test(liveText) && /الصاد/.test(liveText) && !errs.length,
+      info: `انتهت ${r.done} · تعثّر ${r.stumbles} · آيات فُحصت ${r.checked} · مُعلَّم ${JSON.stringify(r.marked)} · «${r.summary.replace(/\s+/g, " ").slice(0, 160)}» · في حينه: «${liveText.slice(0, 160)}»${errs.length ? " · " + errs : ""}` };
   } finally { await browser.close(); }
 };
 

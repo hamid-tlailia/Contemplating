@@ -5091,7 +5091,7 @@ async function checkHarakat(samples, ref, { freeEnds = false } = {}) {
   const r = await harakatCall({ type: "check", samples: copy, cuts: quranModelPieces(copy), script: sub, words, ends, judge, optional: basmala ? 4 : 0, freeEnds }, [copy.buffer]);
   // The letter a vowel sits on: the last letter before it in the script.
   const letterOf = (ctx) => { for (let i = ctx.length - 2; i >= 0; i--) if (/[ء-ي]/.test(ctx[i])) return ctx[i]; return ""; };
-  return { flags: (r.flags || []).map((f) => ({ ...f, letter: letterOf(f.ctx || "") })), judged: r.judged, fit: r.fit, skipped: r.skipped || null };
+  return { flags: (r.flags || []).map((f) => ({ ...f, letter: f.kind === "letter" ? f.want : letterOf(f.ctx || "") })), judged: r.judged, letters: r.letters || 0, fit: r.fit, skipped: r.skipped || null };
 }
 
 // The model hears a stretch of audio at once rather than word by word. Two
@@ -5123,7 +5123,10 @@ const QM_TAIL = 0.5 * QM_RATE;        // how long after a pause the phrase it en
 const QM_REBREATH = 0.9 * QM_RATE;    // silence before speech that starts a new live window
 const QM_WINDOW = 8 * QM_RATE;
 const QM_KEEP = 240 * QM_RATE;        // the longest recitation kept for the one-pass check
-const QM_TICK = 700;
+// Twice a second and more: a word is written within a fraction of a second
+// of the audio going past it. A slow phone decodes no faster than it can -
+// a window is never decoded while the last one still is.
+const QM_TICK = 350;
 // A word is written once the audio has gone on past it. The model has learnt
 // the ayahs, and at the end of a window still being recited it finishes them:
 // «غير المغضوب عليهم» heard, and «ولا الضالين» written after it, squeezed
@@ -5131,7 +5134,9 @@ const QM_TICK = 700;
 // word really said ends before that. So, mid-breath, the words that end in
 // the window's last QM_SETTLE are left for the next window to confirm - a
 // word later, by a fraction of a second, and never ahead of the reciter.
-const QM_SETTLE = 0.55 * QM_RATE;
+// Measured (tests/model-sync.test.js, 180 words): at 0.3 s «وَمِن شَرِّ» was
+// written before it was said; at 0.4 s and above, nothing was.
+const QM_SETTLE = 0.45 * QM_RATE;
 // A phrase that has ended was heard to its end, and is taken whole.
 function qmHeardSoFar(r, n, ended) {
   if (ended || !r.words) return r.text || "";
@@ -5866,14 +5871,14 @@ function showVoiceHarakat(scoreArea, pending) {
     // Re-recorded or closed meanwhile: this result belongs to nothing on screen.
     if (!box.isConnected || text !== voiceModalCorrectText) return null;
     if (!r) { box.remove(); return null; }
-    if (!r.flags.length) { box.innerHTML = `<p class="vr-harakat-ok">✓ الحركات: لم يُسمع فيها خطأ.</p>`; return r.flags; }
+    if (!r.flags.length) { box.innerHTML = `<p class="vr-harakat-ok">✓ الحروف والحركات: لم يُسمع فيها خطأ.</p>`; return r.flags; }
     const words = quranWords(text);
     const spans = scoreArea.querySelectorAll(".vr-text .vr-word");
     const items = r.flags.map((f) => {
       if (spans[f.word]) spans[f.word].classList.add("harakat");
       return `<li><b>${words[f.word] || ""}</b> — ${harakatNote(f)}</li>`;
     });
-    box.innerHTML = `<p class="vr-harakat-title">تنبيه الحركات <small class="muted">(تجريبي — لا يغيّر الدرجة)</small></p><ul>${items.join("")}</ul>`;
+    box.innerHTML = `<p class="vr-harakat-title">تنبيه اللحن <small class="muted">(تجريبي — لا يغيّر الدرجة)</small></p><ul>${items.join("")}</ul>`;
     return r.flags;
   });
 }
@@ -8375,6 +8380,7 @@ function closeReciteSession() {
   reciteHarakatSeen = new Set();
   reciteAyahDoneAt = [];
   clearReciteAlert();
+  hideReciteFix();
 }
 
 function showReciteSetup() {
@@ -8529,6 +8535,7 @@ function startRecitePage(opts) {
   reciteHarakatSeen = new Set();
   reciteAyahDoneAt = [];
   clearReciteAlert();
+  hideReciteFix();
   reciteStream = newAlignStream({ textWords: textWordSet(reciteFlat.map((f) => f.w)) });
 
   // Carrying on from a saved place puts the pointer there; everything before
@@ -8631,6 +8638,11 @@ function buildReciteAyahRun(a, ai) {
     // is the ordinary way a recitation stops, and the cure is one word, not
     // the page: tapping the blank shows the word that belongs in it.
     slot.addEventListener("click", () => {
+      // A word marked for a wrong letter or vowel says what was wrong in it.
+      if (flatIdx < recitePointer && reciteHarakatAt.has(flatIdx) && !reciteStumbles.has(flatIdx)) {
+        showReciteFix(reciteHarakat.filter((h) => h.idx === flatIdx));
+        return;
+      }
       if (flatIdx < recitePointer) {
         if (reciteStumbles.has(flatIdx)) reciteStumbles.delete(flatIdx);
         else reciteStumbles.add(flatIdx);
@@ -9077,7 +9089,7 @@ function slotState(idx) {
   return idx === recitePointer ? "next" : "waiting";
 }
 
-function paintSlot(idx) {
+function paintSlot(idx, delay = 0) {
   const el = reciteSlotEls[idx];
   if (!el) return;
   const st = slotState(idx);
@@ -9089,6 +9101,12 @@ function paintSlot(idx) {
   const vowel = reciteHarakatAt.has(idx);
   const key = `${st}${peek ? "~peek" : ""}${vowel ? "~harakat" : ""}`;
   if (el.dataset.state === key) return;
+  // Several words written at once - a breath heard whole - are written one
+  // after another, a moment apart, as they were said.
+  if (st === "said" && !/^said/.test(el.dataset.state || "")) {
+    const w = el.firstElementChild;
+    if (w) w.style.animationDelay = delay ? `${delay}ms` : "";
+  }
   el.dataset.state = key;
   el.className = `recite-slot recite-${st}${peek ? " recite-peek" : ""}${vowel ? " recite-harakat" : ""}`;
 }
@@ -9159,7 +9177,11 @@ function paintReciteNow() {
   // that was carrying the marker before.
   const from = Math.max(0, Math.min(recitePainted, recitePointer) - 1);
   const to = Math.min(reciteSlotEls.length - 1, Math.max(recitePainted, recitePointer));
-  for (let i = from; i <= to; i++) paintSlot(i);
+  let fresh = 0;
+  for (let i = from; i <= to; i++) {
+    const newly = i >= recitePainted && i < recitePointer;
+    paintSlot(i, newly ? Math.min(fresh++, 6) * 90 : 0);
+  }
   const moved = recitePainted !== recitePointer;
   recitePainted = recitePointer;
 
@@ -9308,7 +9330,9 @@ function reciteEchoRun(st, words, i) {
 // of ground already covered, and they are the proof that nothing was skipped.
 // A word truly left out never arrives at all, so it is never cleared.
 function takeReciteEcho(st, echo) {
-  for (let k = echo.from; k < st.pointer; k++) st.stumbles.delete(k);
+  for (let k = echo.from; k < st.pointer; k++) {
+    if (st.stumbles.delete(k)) (st.cleared || (st.cleared = [])).push(k);
+  }
   return echo.used;
 }
 
@@ -9335,6 +9359,16 @@ function placeRecitedWords(st, words, i) {
       // Nothing after it to confirm it with - yet.
       if (i + used >= words.length && st.deferredAt == null) st.deferredAt = i;
       continue;
+    }
+    // Found right at the pointer - but the next ayah can begin with what the
+    // last one did: 113:3 and 113:4 both open «ومن شر». The breath just
+    // finished, sent once more whole when it ends («ومن شر غاسق اذا وقب»),
+    // matched its first two words at 113:4 and wrote them before they were
+    // said. A repeat that runs all the way to the pointer and covers more of
+    // what was heard than the words in place do is the repeat; a tie goes on.
+    if (ahead === 0 && st.pointer > 0) {
+      const echo = reciteEchoRun(st, words, i);
+      if (echo && echo.used > reciteRunLength(st.flat, words, i, idx)) return takeReciteEcho(st, echo);
     }
     st.placed = (st.placed || 0) + 1;
     // Found ahead of the pointer - which means the words in between would be
@@ -9584,6 +9618,11 @@ function feedReciteSession(interimText) {
   const st = newAlignState(reciteFlat, reciteAyahStart, recitePointer, reciteStumbles);
   alignLiveResult(st, reciteStream, interimText);
   recitePointer = st.pointer;
+  // A word marked as passed over and then heard after all (a window that
+  // opened past «ٱهْدِنَا», then the whole breath with it) is far behind the
+  // place being painted: it is drawn again here, or it stays a red blank on a
+  // page whose summary says nothing was missed.
+  if (st.cleared) st.cleared.forEach((k) => paintSlot(k));
   judgeRecitation(st);
   checkReciteHarakat();
   paintRecitePage();
@@ -9888,14 +9927,17 @@ function checkReciteHarakat() {
     const end = ai + 1 < reciteAyahStart.length ? reciteAyahStart[ai + 1] : reciteFlat.length;
     if (recitePointer < end) break;
     if (reciteHarakatSeen.has(ai)) continue;
-    reciteHarakatSeen.add(ai);
-    reciteAyahDoneAt[ai] = { rec, at: rec._heard };
+    if (!reciteAyahDoneAt[ai]) reciteAyahDoneAt[ai] = { rec, at: rec._heard };
+    // An ayah with a word passed over is not one to judge vowels in - until
+    // that word is heard after all, and then it is.
     let passed = false;
     for (let k = reciteAyahStart[ai]; k < end; k++) if (reciteStumbles.has(k)) passed = true;
     if (passed) continue;
+    reciteHarakatSeen.add(ai);
     const before = reciteAyahDoneAt[ai - 1];
     const from = before && before.rec === rec ? Math.max(0, before.at - 3 * QM_RATE) : 0;
-    const samples = rec._since(from, rec._heard);
+    const done = reciteAyahDoneAt[ai];
+    const samples = rec._since(from, done.rec === rec ? Math.min(rec._heard, done.at + 2 * QM_RATE) : rec._heard);
     const a = recitePlan[ai];
     checkHarakat(samples, { surah: a.surah, ayah: a.ayah }, { freeEnds: true })
       .then((r) => showReciteHarakat(ai, r))
@@ -9905,24 +9947,64 @@ function checkReciteHarakat() {
 
 function showReciteHarakat(ai, r) {
   if (!r || !r.flags.length || !recitePlan[ai]) return;
+  const fresh = [];
   for (const f of r.flags) {
     const idx = reciteAyahStart[ai] + f.word;
     if (!reciteFlat[idx]) continue;
     reciteHarakatAt.add(idx);
-    reciteHarakat.push({ ai, idx, ...f });
+    const h = { ai, idx, ...f };
+    reciteHarakat.push(h); fresh.push(h);
     const el = reciteSlotEls[idx];
     if (el) el.title = harakatNote(f);
     paintSlot(idx);
   }
+  // Said at once, under the page, while the reciter is still at the next
+  // ayah: the word, and what was wrong in it.
+  if (fresh.length) showReciteFix(fresh);
   const box = document.getElementById("recite-summary");
   if (box && !box.classList.contains("hidden")) renderReciteHarakatSummary();
 }
 
-// One vowel, said in words: what was heard on the letter, and what is written.
+// One error, said in words a reciter reads at a glance: the letter by its
+// name, how it was said, and how it is written - «قرأتَ النون مضمومةً «نُ»،
+// والصواب مكسورةً «نِ»», «قرأتَ الزاي «ز» مكان الصاد «ص»».
+const LETTER_NAME = {
+  "ء": "الهمزة", "ب": "الباء", "ت": "التاء", "ث": "الثاء", "ج": "الجيم", "ح": "الحاء", "خ": "الخاء", "د": "الدال",
+  "ذ": "الذال", "ر": "الراء", "ز": "الزاي", "س": "السين", "ش": "الشين", "ص": "الصاد", "ض": "الضاد", "ط": "الطاء",
+  "ظ": "الظاء", "ع": "العين", "غ": "الغين", "ف": "الفاء", "ق": "القاف", "ك": "الكاف", "ل": "اللام", "م": "الميم",
+  "ن": "النون", "ه": "الهاء", "و": "الواو", "ي": "الياء",
+};
+const VOWEL_STATE = { "َ": "مفتوحةً", "ُ": "مضمومةً", "ِ": "مكسورةً" };
 function harakatNote(f) {
-  const want = `«${f.letter}${f.want}» (${VOWEL_NAME[f.want]})`;
-  return f.heard ? `سُمِعَت «${f.letter}${f.heard}» (${VOWEL_NAME[f.heard]})، والصواب ${want}`
-    : `سُمِعَت «${f.letter}ْ» ساكنةً، والصواب ${want}`;
+  if (f.kind === "letter") return `قرأتَ ${LETTER_NAME[f.heard] || ""} «${f.heard}» مكان ${LETTER_NAME[f.want] || ""} «${f.want}»`;
+  const name = LETTER_NAME[f.letter] || "الحرف";
+  const want = `${VOWEL_STATE[f.want]} «${f.letter}${f.want}»`;
+  return f.heard ? `قرأتَ ${name} ${VOWEL_STATE[f.heard]} «${f.letter}${f.heard}»، والصواب ${want}`
+    : `قرأتَ ${name} ساكنةً «${f.letter}ْ»، والصواب ${want}`;
+}
+
+// The line that corrects as the page is recited. It names the word as it is
+// written and says what was wrong in it; it stays a while, then goes - the
+// word keeps its mark, and tapping it says it again.
+let reciteFixTimer = null;
+function reciteFixLine(h) {
+  const a = recitePlan[h.ai];
+  return `<span class="recite-fix-word">${(a && a.words[h.word]) || ""}</span> ${harakatNote(h)}.`;
+}
+function showReciteFix(list) {
+  const el = document.getElementById("recite-fix");
+  if (!el) return;
+  el.innerHTML = list.slice(0, 2).map(reciteFixLine).join("<br>") + (list.length > 2 ? ` <small>(+${list.length - 2})</small>` : "");
+  el.classList.remove("hidden");
+  // Played again each time, so a second correction is seen to be a new one.
+  el.classList.remove("recite-fix-in"); void el.offsetWidth; el.classList.add("recite-fix-in");
+  clearTimeout(reciteFixTimer);
+  reciteFixTimer = setTimeout(hideReciteFix, 9000);
+}
+function hideReciteFix() {
+  clearTimeout(reciteFixTimer);
+  const el = document.getElementById("recite-fix");
+  if (el) el.classList.add("hidden");
 }
 
 function renderReciteHarakatSummary() {
@@ -9936,7 +10018,7 @@ function renderReciteHarakatSummary() {
     const actions = box.querySelector(".recite-summary-actions");
     box.insertBefore(el, actions || null);
   }
-  el.innerHTML = `<p class="recite-harakat-title">تنبيه الحركات <small class="muted">(تجريبي)</small></p>` +
+  el.innerHTML = `<p class="recite-harakat-title">تنبيه اللحن <small class="muted">(تجريبي)</small></p>` +
     reciteHarakat.map((h) => {
       const a = recitePlan[h.ai];
       return `<div class="recite-missed-row"><span class="recite-missed-ref">${a.surahName} : ${a.ayah}</span>

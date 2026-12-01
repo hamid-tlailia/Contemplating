@@ -1,5 +1,6 @@
 // The harakat check: listens for which short vowel - fatha, damma or kasra -
 // was said on each letter of a recitation the words of which were right, and
+// for a letter said as another it is easily taken for (ص as ز, ض as د), and
 // says where it was not the ayah's.
 //
 // The model is HisnLabs Tajweed v2 (https://huggingface.co/Hisnlabs/tajweed-v2,
@@ -29,7 +30,8 @@
 //               | { type: "check", id, samples: Float32Array, cuts: [sample], script, words: [[s, e]], ends: [word], judge: [word], optional }
 //                 (optional: how many of the first words may have been left out)
 // Messages out: { type: "progress", loaded, total } | { type: "ready", ms, cached }
-//               | { type: "result", id, flags: [{ word, pos, want, heard, llr }], judged, pauses, fit, ms }
+//               | { type: "result", id, flags: [{ word, pos, kind?, want, heard, llr }], judged, letters, pauses, fit, ms }
+//                 (kind "letter": a letter said as another; otherwise a vowel)
 //               | { type: "error", id, message }
 
 const ORT_VERSION = "1.29.0";
@@ -38,6 +40,20 @@ const MODEL_URL = "https://huggingface.co/Hisnlabs/tajweed-v2/resolve/main/onnx/
 const CACHE = "tadabbur-tajweed-model-v1";
 const HARAKAT_TAU = 8;
 const HARAKAT_TAU_DROP = 8, DROP_MARGIN = 3;
+// A letter said as another one it is easily taken for - the clear error
+// (اللحن الجليّ) of the letters: «الزراط» for ﴿ٱلصِّرَٰطَ﴾, a ض made a د, a ق a ك.
+// At each such letter of the ayah (a doubled one as a whole), the letters it
+// is mistaken for are put to the audio in its place, as the vowels are.
+// Measured on six reciters (the lab in tests/model-harakat.test.js): at 8, 0
+// of 592 letters flagged that were right, 212 of 217 changed ones caught.
+const LETTER_TAU = 8;
+// Taken for each other both ways: a ص said as ز, and a ز said as ص.
+const CONFUSED = (() => {
+  const pairs = { "ص": "سز", "س": "زث", "ز": "ذظ", "ض": "دظذ", "ظ": "ذ", "ذ": "د", "ط": "تد", "ت": "دث", "ق": "كءغ", "ح": "هخع", "ه": "ء", "خ": "غ", "ع": "ء" };
+  const m = {};
+  for (const [a, bs] of Object.entries(pairs)) for (const b of bs) { (m[a] = m[a] || new Set()).add(b); (m[b] = m[b] || new Set()).add(a); }
+  return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].join("")]));
+})();
 
 importScripts(`${ORT_BASE}ort.wasm.min.js`);
 ort.env.wasm.wasmPaths = ORT_BASE;
@@ -262,7 +278,7 @@ function check({ lp, T, V }, script, words, ends, judge, optional = 0, freeEnds 
   }
   if (prev >= 0) stop.add(prev);
   const flags = [];
-  let judged = 0;
+  let judged = 0, letters = 0;
   for (const w of judge) {
     const [s, e] = words[w] || [-1, -1];
     if (s < 0 || first[w] < 0) continue;
@@ -276,6 +292,21 @@ function check({ lp, T, V }, script, words, ends, judge, optional = 0, freeEnds 
     const t0 = Math.max(0, first[wa] - 8), t1 = Math.min(T, last[wz] + 9);
     const local = seq.slice(ps, pe);
     let base = null;
+    // The letters first: each run of one letter (a shadda is the letter twice).
+    for (let p = s; p < e; p++) {
+      const want = script[p];
+      if (!CONFUSED[want] || (p > s && script[p - 1] === want)) continue;
+      let q = p; while (q + 1 < pe && script[q + 1] === want) q++;
+      if (base === null) base = ctc(lp, V, t0, t1, local);
+      letters++;
+      let best = null, llr = -Infinity;
+      for (const c of CONFUSED[want]) {
+        const alt = local.slice(); for (let k = p; k <= q; k++) alt[k - ps] = ID.get(c);
+        const d = ctc(lp, V, t0, t1, alt) - base;
+        if (d > llr) { llr = d; best = c; }
+      }
+      if (llr > LETTER_TAU) flags.push({ word: w, pos: p + offset, kind: "letter", want, heard: best, llr: Math.round(llr * 10) / 10, ctx: script.slice(Math.max(0, p - 2), q + 2) });
+    }
     for (let p = s; p < e; p++) {
       const want = script[p];
       if (!VOWELS.includes(want)) continue;
@@ -304,7 +335,7 @@ function check({ lp, T, V }, script, words, ends, judge, optional = 0, freeEnds 
       else if (llr > HARAKAT_TAU) flags.push({ word: w, pos: p + offset, want, heard: best, llr: Math.round(llr * 10) / 10, ctx });
     }
   }
-  return { flags, judged, pauses, fit: Math.round(fit * 1000) / 1000 };
+  return { flags, judged, letters, pauses, fit: Math.round(fit * 1000) / 1000 };
 }
 
 async function fetchModel() {

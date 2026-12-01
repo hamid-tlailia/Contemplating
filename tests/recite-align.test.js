@@ -8,7 +8,7 @@ const { chromium, ok, boot } = require("./lib.js");
 
 (async () => {
   const browser = await chromium.launch();
-  const { page, errs } = await boot(browser, { ayahs: [[113, 1, 5], [114, 1, 6]] });
+  const { page, errs } = await boot(browser, { ayahs: [[1, 1, 7], [113, 1, 5], [114, 1, 6]] });
   const r = await page.evaluate(() => {
     const run = (keys, feeds) => {
       const words = keys.flatMap((k, ai) => quranWords(state.ayahs[k].text).map((w, wi) => ({ w, ai, wi })));
@@ -25,13 +25,34 @@ const { chromium, ok, boot } = require("./lib.js");
     return {
       // 113:3 «ومن شر غاسق إذا وقب», 113:4 «ومن شر النفاثات في العقد»
       falaq: run(["113:3", "113:4"], ["ومن", "ومن شر", "ومن شر غاسق", "ومن شر غاسق اذا وقب"]),
+      // The whole breath sent once more, when it ends, with the pointer now at
+      // 113:4 - which begins with the same «ومن شر».
+      falaqAgain: run(["113:3", "113:4"], ["ومن شر غاسق اذا وقب", "ومن شر غاسق اذا وقب"]),
       // 114:1 «قل أعوذ برب الناس» - its basmala and «قل أعوذ برب» first, then the held word heard from its second letter
       nas: run(["114:1", "114:2"], ["بسم الله الرحمن الرحيم قل اعوذ برب", "لناس", "ملك الناس"]),
     };
   });
+  // On the page itself: «ٱهْدِنَا» passed over by a window that opened past
+  // it, then the whole breath heard with it - the word is cleared, and drawn
+  // again as said (it once stayed a red blank under a summary of «بلا تعثّر»).
+  const p = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+    switchTab("review"); await wait(100);
+    openReciteSession({ kind: "surah", surah: 1, from: 1, to: 7 }); await wait(200);
+    document.getElementById("btn-recite-start").click(); await wait(200);
+    const said = ["بسم الله الرحمن الرحيم الحمد لله رب العالمين الرحمن الرحيم مالك يوم الدين اياك نعبد واياك نستعين"];
+    const feeds = [...said, said[0] + " الصراط المستقيم", said[0] + " اهدنا الصراط المستقيم"];
+    const at = reciteFlat.findIndex((f) => f.ai === 5 && f.wi === 0);
+    let markedOnce = false;
+    for (const f of feeds) { feedReciteSession(f); await wait(60); if (reciteStumbles.has(at)) markedOnce = true; }
+    await wait(100);
+    return { markedOnce, stumble: reciteStumbles.has(at), cls: reciteSlotEls[at].className, seen: reciteHarakatSeen.has(5) || !harakatChosen() };
+  });
   await browser.close();
   const cases = [
+    ["«ٱهْدِنَا» عُلّمت ثم سُمعت: تُكتب، ولا تبقى فراغًا أحمر", !p.stumble && /recite-said/.test(p.cls), `عُلّمت أوّلًا ${p.markedOnce} · الآن مُعلَّمة ${p.stumble} · «${p.cls}»`],
     ["«ومن شر» يُكرّر في الآية التالية: يبقى حيث القارئ", r.falaq.pointer === 5 && !r.falaq.stumbles.length, `المؤشّر ${r.falaq.pointer}/${r.falaq.total} · المُعلَّم ${JSON.stringify(r.falaq.stumbles)}`],
+    ["الآية تُعاد كاملةً والتالية تبدأ بـ«ومن شر»: لا تُكتب التالية", r.falaqAgain.pointer === 5 && !r.falaqAgain.stumbles.length, `المؤشّر ${r.falaqAgain.pointer}/${r.falaqAgain.total} · المُعلَّم ${JSON.stringify(r.falaqAgain.stumbles)}`],
     ["«لناس» تُقبل ﴿ٱلنَّاسِ﴾ سماعًا", r.nas.pointer === r.nas.total && !r.nas.stumbles.length, `المؤشّر ${r.nas.pointer}/${r.nas.total} · المُعلَّم ${JSON.stringify(r.nas.stumbles)}`],
   ];
   let bad = 0;

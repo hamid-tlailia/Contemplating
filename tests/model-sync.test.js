@@ -6,7 +6,9 @@
 //   ayah at the end of a window, the ayah's guide finishing a word half-said,
 //   a breath heard as «رب العلمين»;
 //   a word said and marked as passed over - a window opened mid-word, a
-//   phrase the next ayah repeats («ومن شر») taken for the next ayah.
+//   phrase the next ayah repeats («ومن شر») taken for the next ayah;
+//   and the other way round, a breath sent again whole when it ends, its
+//   first words («ومن شر») taken for the next ayah's and written early.
 // And how long after a word ends it is written, so a change that slows the
 // page down shows.
 //   node tests/model-sync.test.js            (PORT=9192 for the build before)
@@ -22,13 +24,15 @@ const CASES = [
   ["Husary_128kbps", [[113, 1, 5]], ""],
   ["Ayman_Sowaid_64kbps", [[114, 1, 6]], ""],
   ["Hani_Rifai_192kbps", [[2, 255, 255]], "phone"],
+  // A short breath between ayahs: the next one begins before the phrase the
+  // breath ended has been decoded and sent again.
+  ["Husary_128kbps", [[113, 1, 5]], "", 0.45],
 ];
-const GAP = 0.8;
 const DATA = path.join(__dirname, ".data");
 
-async function run(reciter, spans, mode) {
+async function run(reciter, spans, mode, GAP = 0.8) {
   const refs = spans.flatMap(([s, a, b]) => Array.from({ length: b - a + 1 }, (_, i) => [s, a + i]));
-  let wav = reciterWav(`sync-${reciter}-${spans.map((x) => x.join("_")).join("-")}`, reciter, refs, GAP);
+  let wav = reciterWav(`sync-${reciter}-${spans.map((x) => x.join("_")).join("-")}${GAP !== 0.8 ? `-g${GAP}` : ""}`, reciter, refs, GAP);
   if (!wav) return null;
   if (mode === "phone") {
     const out = wav.replace(/\.wav$/, "-phone.wav");
@@ -95,10 +99,10 @@ async function run(reciter, spans, mode) {
 
 (async () => {
   let bad = 0, words = 0, early = 0, stumbles = 0;
-  for (const [reciter, spans, mode] of CASES) {
+  for (const [reciter, spans, mode, gap] of CASES) {
     let r;
-    try { r = await run(reciter, spans, mode); } catch (e) { r = { error: e.message.split("\n")[0] }; }
-    const name = `${reciter.split("_")[0]} ${spans.map(([s, a, b]) => `${s}:${a}-${b}`).join(",")}${mode ? ` (${mode})` : ""}`;
+    try { r = await run(reciter, spans, mode, gap); } catch (e) { r = { error: e.message.split("\n")[0] }; }
+    const name = `${reciter.split("_")[0]} ${spans.map(([s, a, b]) => `${s}:${a}-${b}`).join(",")}${mode ? ` (${mode})` : ""}${gap ? ` (نَفَسٌ ${gap} ث)` : ""}`;
     if (!r) { console.log(`✓ ${name} — تُخطّى: لا ffmpeg`); continue; }
     if (r.error) { bad++; console.log(`✗ ${name} — توقّف: ${r.error}`); continue; }
     // A word the model itself misheard can still be passed over, now and
