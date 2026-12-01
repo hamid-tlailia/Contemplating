@@ -7227,10 +7227,8 @@ let reciteFlat = [];          // every word of the plan in order, with its ayah
 let recitePointer = 0;        // how far into reciteFlat the reciting has got
 let reciteRecognition = null;
 let reciteListening = false;
-let reciteFinalSegments = [];
-let reciteFinalWords = [];    // every finalized segment, cleaned, as words
-let reciteFinalDone = 0;      // how many segment slots have been folded in
-let reciteSeenWords = [];     // the transcript as last read, word by word
+// What the recognizer has sent in its current session - see newAlignStream.
+let reciteStream = null;
 let reciteScope = { kind: "all", surah: null, from: null, to: null };
 // The gap after a pause: start() has returned but the microphone is not yet
 // live. Anything recited into it is simply not heard, so it is said out loud.
@@ -7577,11 +7575,7 @@ function startRecitePage(opts) {
   reciteStumbles = new Set();
   recitePeeked = new Set();
   clearReciteAlert();
-  reciteSeenWords = [];
-  reciteFinalSegments = [];
-  reciteFinalWords = [];
-  reciteFinalDone = 0;
-  reciteCarry = [];
+  reciteStream = newAlignStream();
 
   // Carrying on from a saved place puts the pointer there; everything before
   // it stands written, because it was recited - on an earlier evening.
@@ -8287,12 +8281,12 @@ function heardAcrossWords(word, nextWord) {
 //                                 written «يا أيها» by every engine, and a long
 //                                 مدّ splits a word at the stretch, «المشر كين»
 //   several tokens, one word    - a فاتحة spelled out letter by letter
-function reciteStep(words, i, k) {
-  const slot = reciteFlat[k];
+function reciteStep(flat, words, i, k) {
+  const slot = flat[k];
   const said = words[i];
   if (!slot || !said) return null;
   if (answerMatchesQuranWord(slot.w, said, HEARD)) return { used: 1, span: 1 };
-  const next = reciteFlat[k + 1];
+  const next = flat[k + 1];
   const heard = next ? heardAcrossWords(slot.w, next.w) : null;
   if (heard && heard.alone && answerMatchesQuranWord(heard.alone, said, HEARD)) return { used: 1, span: 1 };
   if (next && [`${slot.w}${next.w}`, ...(heard ? [heard.joined] : [])]
@@ -8305,10 +8299,10 @@ function reciteStep(words, i, k) {
 
 // How much of what was said, from token i, follows the page from word idx -
 // counted in spoken tokens, and only far enough to settle a comparison.
-function reciteRunLength(words, i, idx) {
+function reciteRunLength(flat, words, i, idx) {
   let si = i, k = idx;
   while (si - i < RECITE_RUN_CAP && si < words.length) {
-    const step = reciteStep(words, si, k);
+    const step = reciteStep(flat, words, si, k);
     if (!step) break;
     si += step.used; k += step.span;
   }
@@ -8342,7 +8336,7 @@ function reciteEchoRun(st, words, i) {
     // It has to run all the way to the pointer, and stop exactly there.
     let si = i, k = idx;
     while (k < st.pointer && si < words.length) {
-      const step = reciteStep(words, si, k);
+      const step = reciteStep(st.flat, words, si, k);
       if (!step) break;
       si += step.used; k += step.span;
     }
@@ -8368,9 +8362,9 @@ function placeRecitedWords(st, words, i) {
 
   for (let ahead = 0; ahead <= RECITE_LOOKAHEAD; ahead++) {
     const idx = st.pointer + ahead;
-    const slot = reciteFlat[idx];
+    const slot = st.flat[idx];
     if (!slot) break;
-    const step = reciteStep(words, i, idx);
+    const step = reciteStep(st.flat, words, i, idx);
     if (!step) continue;
     const { span, used } = step;
     // Found, but on the far side of an ayah that has not been begun. That is
@@ -8382,7 +8376,7 @@ function placeRecitedWords(st, words, i) {
       if (st.blockedAt == null) st.blockedAt = idx;
       continue;
     }
-    if (ahead > 0 && !reciteJumpConfirmed(words, i, idx, ahead, used)) {
+    if (ahead > 0 && !reciteJumpConfirmed(st.flat, words, i, idx, ahead, used)) {
       // Nothing after it to confirm it with - yet.
       if (i + used >= words.length && st.deferredAt == null) st.deferredAt = i;
       continue;
@@ -8394,7 +8388,7 @@ function placeRecitedWords(st, words, i) {
     // himself rather than leaping ahead, and nothing should be marked.
     if (ahead > 0) {
       const echo = reciteEchoRun(st, words, i);
-      if (echo && echo.used >= reciteRunLength(words, i, idx)) return takeReciteEcho(st, echo);
+      if (echo && echo.used >= reciteRunLength(st.flat, words, i, idx)) return takeReciteEcho(st, echo);
     }
     advanceRecitePointer(st, idx, span, words, i);
     return used;
@@ -8424,21 +8418,21 @@ const RECITE_COMMON_WORDS = new Set([
   "الذي", "التي", "اولئك", "يايها", "ايها", "انهم", "انما", "الكتاب", "المؤمنين",
 ].map(normalizeArabic));
 
-function reciteJumpConfirmed(words, i, idx, ahead, used) {
-  const word = normalizeArabic(reciteFlat[idx].w);
+function reciteJumpConfirmed(flat, words, i, idx, ahead, used) {
+  const word = normalizeArabic(flat[idx].w);
   if (ahead === 1 && word.length >= 5 && !RECITE_COMMON_WORDS.has(word)) return true;
-  return reciteRunLength(words, i, idx) > used;
+  return reciteRunLength(flat, words, i, idx) > used;
 }
 
 // An ayah is left behind only when something of it was said. Nothing of it
 // said means the reciter never reached it, whatever the words ahead look
 // like - and an ayah further on than the next is never crossed at all.
 function reciteCrossingBlocked(st, idx) {
-  const here = reciteFlat[st.pointer];
-  const there = reciteFlat[idx];
+  const here = st.flat[st.pointer];
+  const there = st.flat[idx];
   if (!here || !there || there.ai === here.ai) return false;
   if (there.ai > here.ai + 1) return true;
-  return reciteAyahStart[here.ai] === st.pointer;
+  return st.ayahStart[here.ai] === st.pointer;
 }
 
 // Everything stepped over on the way was not said - that is the stumble.
@@ -8454,7 +8448,7 @@ function advanceRecitePointer(st, idx, span, words, i) {
     let k = st.pointer;
     for (let t = Math.max(st.unplacedFrom, i - 2); t < i; t++) {
       for (let kk = k; kk < idx; kk++) {
-        if (answerMatchesQuranWord(reciteFlat[kk].w, words[t], HEARD)) { heard.add(kk); k = kk + 1; break; }
+        if (answerMatchesQuranWord(st.flat[kk].w, words[t], HEARD)) { heard.add(kk); k = kk + 1; break; }
       }
     }
   }
@@ -8487,6 +8481,7 @@ function placeReciteRun(st, words) {
       i += used;
       placedTo = i;
     } else {
+      st.unplaced = (st.unplaced || 0) + 1;
       if (!stray) strayFrom = i;
       stray++;
       if (stray > (st.strayRun || 0)) {
@@ -8524,32 +8519,74 @@ function cleanReciteWords(text) {
 // re-cleaned on every result. This is what stops a long recitation from
 // paying for its own length: the regexes no longer run over the whole of it
 // several times a second.
-// A finished segment that ended on a jump still waiting to be confirmed
-// passes that word on to what comes next: the engine ends a segment wherever
-// the reciter breathed, and the word that confirms it is the first of the
-// next breath.
-let reciteCarry = [];
+//
+// What one recognizer session has sent, as the aligner keeps it:
+//   finals  - its final segments, by result index, as the engine sent them
+//   words   - every final segment folded in so far, cleaned, as words
+//   done    - how many segment slots have been folded in
+//   carry   - a finished segment that ended on a jump still waiting to be
+//             confirmed passes that word on to what comes next: the engine
+//             ends a segment wherever the reciter breathed, and the word that
+//             confirms it is the first of the next breath
+//   extras  - words of FINAL segments that went nowhere on the text. Only
+//             final ones: an interim guess that goes nowhere is revised a
+//             moment later, and counting it would make the count flicker.
+function newAlignStream() {
+  return { finals: [], words: [], done: 0, carry: [], extras: 0 };
+}
 
-function foldFinishedReciteSegments(st) {
-  for (let i = reciteFinalDone; i < reciteFinalSegments.length; i++) {
-    const seg = reciteFinalSegments[i];
+// A new recognizer session numbers its results from nothing again. What the
+// old one sent is placed already; the carry and the count go on.
+function newAlignSession(stream) {
+  stream.finals = [];
+  stream.words = [];
+  stream.done = 0;
+}
+
+// The state one result is placed on: the text being followed (flat, the
+// words in order with the ayah each is in, and ayahStart, where each ayah
+// begins), where the reciter has got to in it, and what was passed over -
+// plus the tallies one result reports about itself (see judgeRecitation).
+function newAlignState(flat, ayahStart, pointer, stumbles) {
+  return {
+    flat, ayahStart, pointer, stumbles, startedAt: pointer,
+    skipped: 0, skippedFrom: null, placed: 0, blockedAt: null,
+    strayRun: 0, strayAt: -1, strayWords: null, unplaced: 0,
+  };
+}
+
+function foldFinishedReciteSegments(st, stream) {
+  for (let i = stream.done; i < stream.finals.length; i++) {
+    const seg = stream.finals[i];
     if (!seg) continue;
     const add = cleanReciteWords(seg);
-    const carried = reciteCarry.length;
+    const carried = stream.carry.length;
     // A مدّ split can fall across the boundary between two segments, where
     // neither of them can see it alone.
-    const last = reciteFinalWords[reciteFinalWords.length - 1];
+    const last = stream.words[stream.words.length - 1];
     if (last && add.length) {
       const joined = cleanReciteWords(`${last} ${add[0]}`);
-      if (joined.length === 1) { reciteFinalWords[reciteFinalWords.length - 1] = joined[0]; add.shift(); }
+      if (joined.length === 1) { stream.words[stream.words.length - 1] = joined[0]; add.shift(); }
     }
     if (add.length) {
-      placeReciteRun(st, carried ? [...reciteCarry, ...add] : add);
-      reciteCarry = st.tail.length <= 2 ? st.tail : [];
-      for (const w of add) reciteFinalWords.push(w);
+      const before = st.unplaced;
+      placeReciteRun(st, carried ? [...stream.carry, ...add] : add);
+      // What is carried on is not extra yet - it may still be confirmed.
+      stream.extras += Math.max(0, st.unplaced - before - st.tail.length);
+      stream.carry = st.tail.length <= 2 ? st.tail : [];
+      for (const w of add) stream.words.push(w);
     }
   }
-  reciteFinalDone = reciteFinalSegments.length;
+  stream.done = stream.finals.length;
+}
+
+// One result from the recognizer, placed: every final segment not yet
+// folded in, then the interim guess after them. The state only goes forward.
+function alignLiveResult(st, stream, interimText) {
+  foldFinishedReciteSegments(st, stream);
+  const interim = cleanReciteWords(interimText);
+  placeReciteRun(st, stream.carry.length && interim.length ? [...stream.carry, ...interim] : interim);
+  return st;
 }
 
 // One place, and it only ever goes forward.
@@ -8567,14 +8604,8 @@ function foldFinishedReciteSegments(st) {
 // the two-state arrangement existed to absorb - is handled where it belongs,
 // by recognizing a repeat as a repeat.
 function feedReciteSession(interimText) {
-  const st = {
-    pointer: recitePointer, stumbles: reciteStumbles, startedAt: recitePointer,
-    skipped: 0, skippedFrom: null, placed: 0, blockedAt: null,
-    strayRun: 0, strayAt: -1, strayWords: null,
-  };
-  foldFinishedReciteSegments(st);
-  const interim = cleanReciteWords(interimText);
-  placeReciteRun(st, reciteCarry.length && interim.length ? [...reciteCarry, ...interim] : interim);
+  const st = newAlignState(reciteFlat, reciteAyahStart, recitePointer, reciteStumbles);
+  alignLiveResult(st, reciteStream, interimText);
   recitePointer = st.pointer;
   judgeRecitation(st);
   paintRecitePage();
@@ -8732,10 +8763,7 @@ function openReciteRecognition() {
   reciteLastEventAt = Date.now();
   // A new recognizer numbers its results from nothing. What the old one
   // heard is placed already; only the pointer carries over.
-  reciteFinalSegments = [];
-  reciteFinalWords = [];
-  reciteFinalDone = 0;
-  reciteSeenWords = [];
+  newAlignSession(reciteStream);
   updateReciteMic();
   const mine = (fn) => (e) => {
     if (reciteRecognition !== recognition) return;
@@ -8748,7 +8776,7 @@ function openReciteRecognition() {
     for (let i = 0; i < e.results.length; i++) {
       const result = e.results[i];
       const transcript = (result[0] && result[0].transcript) || "";
-      if (result.isFinal) reciteFinalSegments[i] = transcript;
+      if (result.isFinal) reciteStream.finals[i] = transcript;
       else if (i >= e.resultIndex) interim += transcript;
     }
     // A plain join, not mergeVoiceSegments: that one folds every segment
@@ -8785,10 +8813,7 @@ function openReciteRecognition() {
   // so stopping to breathe is not stopping.
   recognition.onend = mine(() => {
     if (!reciteListening) return;
-    reciteFinalSegments = [];
-    reciteFinalWords = [];
-    reciteFinalDone = 0;
-    reciteSeenWords = [];
+    newAlignSession(reciteStream);
     reciteWaking = true;
     updateReciteMic();
     startReciteRecognition(recognition, 0);
