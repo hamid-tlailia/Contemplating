@@ -25,7 +25,11 @@ const SHELL_CACHE = `tadabbur-shell-${VERSION}`;
 const DATA_CACHE = `tadabbur-data-${VERSION}`;
 const FONT_CACHE = `tadabbur-fonts-${VERSION}`;
 const AUDIO_CACHE = `tadabbur-audio-${VERSION}`;
-const KEEP = [SHELL_CACHE, DATA_CACHE, FONT_CACHE, AUDIO_CACHE];
+// The Quran model's runtime (onnxruntime-web, a versioned URL that never
+// changes). The model itself is kept by its worker in a cache of its own,
+// "tadabbur-quran-model-v1", so neither is lost when VERSION moves on.
+const MODEL_CACHE = "tadabbur-model-runtime-v1";
+const KEEP = [SHELL_CACHE, DATA_CACHE, FONT_CACHE, AUDIO_CACHE, MODEL_CACHE, "tadabbur-quran-model-v1"];
 
 const SHELL = [
   "./",
@@ -49,6 +53,7 @@ const SHELL = [
 const DATA_HOSTS = ["api.alquran.cloud", "api.quran.com"];
 const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
 const AUDIO_HOSTS = ["cdn.islamic.network"];
+const MODEL_HOSTS = ["cdn.jsdelivr.net"];
 const AUDIO_MAX_ENTRIES = 400;
 const SHELL_TIMEOUT = 4000;
 
@@ -229,6 +234,10 @@ self.addEventListener("fetch", (event) => {
   }
   if (FONT_HOSTS.includes(url.hostname)) {
     event.respondWith(cacheFirst(event.request, FONT_CACHE));
+    return;
+  }
+  if (MODEL_HOSTS.includes(url.hostname)) {
+    event.respondWith(cacheFirst(event.request, MODEL_CACHE));
     return;
   }
   if (AUDIO_HOSTS.includes(url.hostname)) {
