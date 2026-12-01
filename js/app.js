@@ -1188,11 +1188,20 @@ function collapseSpelledLetters(text, correctWords) {
   return out.join(" ");
 }
 
-function mergeMaddSplits(text) {
+//
+// And never a word the text itself has. «ٱلْأَرْضِ إِلَّا», «إِلَٰهُكُمْ إِلَٰهٌۭ»,
+// «وَعَلَيْهَا وَعَلَى», «يَوْمَئِذٍۢ يَوْمٌ», «قَرَّبَا قُرْبَانًۭا»: each is two words of the
+// ayah where one begins the other, and both were said - the shorter one was
+// being taken for the engine's half-word and dropped, so a correct recitation
+// lost a word and was marked for it. Given the words of the text being
+// recited (as normalizeArabic writes them), a short word that is one of them
+// is kept.
+function mergeMaddSplits(text, textWords) {
   const words = String(text || "").split(/\s+/).filter(Boolean);
   const out = [];
   const swallows = (shortW, longW) => {
     const a = normalizeArabic(shortW), b = normalizeArabic(longW);
+    if (textWords && textWords.has(a)) return false;
     return a.length >= 3 && b.length > a.length && b.length - a.length <= 3
       && a.length / b.length >= 0.6 && b.startsWith(a);
   };
@@ -1388,6 +1397,12 @@ function arabicWordVariants(word, spokenElision = false) {
   if (spokenElision && !RADICAL_WAW_WORDS.has(normalizeArabic(merged))) {
     axes.push((w) => [w, w.replace(/\u0648[\u064B-\u065F\u0670]*\u0627(?=[\u064B-\u065F\u0670\u06D6-\u06ED]*$)/g, "")]);
   }
+  // A hamza's seat, heard, is the letter under it. Spelling drops the seat
+  // with the hamza (يؤمنون and يمنون are one word to it), and a recognizer that
+  // writes letters as they sound writes it as the letter: the Quran model
+  // reads ﴿يُؤْمِنُونَ﴾ as «يومنون» and ﴿أُو۟لَٰٓئِكَ﴾ as «اوليك» - it was trained to.
+  // Listening only: typed, the seat is spelling, and spelling is the test.
+  if (spokenElision) axes.push((w) => [w, w.replace(/\u0624/g, "\u0648").replace(/\u0626/g, "\u064A")]);
   let forms = [merged];
   // Deduplicated at every step: an axis that doesn't apply returns the form
   // unchanged, and without this each of them would double the list anyway -
@@ -4310,7 +4325,7 @@ function diffRecitation(correctText, transcript) {
   // path the in-review «اختبر بالتسميع» takes, and a مدّ split into two there
   // scored as a missed word just the same.
   const cleaned = stripRecitationPreamble(
-    collapseSpelledLetters(mergeMaddSplits(mergeDetachedConjunctions(transcript)), correctWords),
+    collapseSpelledLetters(mergeMaddSplits(mergeDetachedConjunctions(transcript), textWordSet(correctWords)), correctWords),
     correctWords);
   const saidWords = cleaned.split(/\s+/).filter(Boolean);
 
@@ -4956,7 +4971,7 @@ function stopVoiceModalRecording() {
   setVoiceMicState("idle");
   // The same text as before - the live tracking only ever guided; what is
   // graded is still the merged transcript, through diffRecitation.
-  const transcript = mergeMaddSplits(mergeDetachedConjunctions(voiceModalLiveTranscript.trim()));
+  const transcript = mergeMaddSplits(mergeDetachedConjunctions(voiceModalLiveTranscript.trim()), textWordSet(quranWords(voiceModalCorrectText)));
   if (voiceLive) voiceLive.stopped = true;
   paintVoiceLive();
   if (!transcript) {
@@ -4997,7 +5012,7 @@ function startVoiceLive() {
     ayahStart: [0],
     pointer: 0,
     stumbles: new Set(),
-    stream: newAlignStream({ countExtras: true }),
+    stream: newAlignStream({ countExtras: true, textWords: textWordSet(words) }),
     lowConfidence: false,
     stopped: false,
     slots: [],
@@ -7802,7 +7817,7 @@ function startRecitePage(opts) {
   reciteStumbles = new Set();
   recitePeeked = new Set();
   clearReciteAlert();
-  reciteStream = newAlignStream();
+  reciteStream = newAlignStream({ textWords: textWordSet(reciteFlat.map((f) => f.w)) });
 
   // Carrying on from a saved place puts the pointer there; everything before
   // it stands written, because it was recited - on an earlier evening.
@@ -8737,8 +8752,14 @@ function placeReciteRun(st, words) {
 // for an answer that was settled. A long recitation was paying for its own
 // length on every word. Now the cost is the length of the breath, and a
 // pause resets it.
-function cleanReciteWords(text) {
-  return mergeMaddSplits(mergeDetachedConjunctions(text || "")).split(/\s+/).filter(Boolean);
+function cleanReciteWords(text, textWords) {
+  return mergeMaddSplits(mergeDetachedConjunctions(text || ""), textWords).split(/\s+/).filter(Boolean);
+}
+
+// The words of a text as normalizeArabic writes them - what mergeMaddSplits
+// asks before taking a short word for the engine's half of a long one.
+function textWordSet(words) {
+  return new Set((words || []).map((w) => normalizeArabic(w)).filter(Boolean));
 }
 
 // A segment the engine has marked final will not change again, so it is
@@ -8763,8 +8784,8 @@ function cleanReciteWords(text) {
 //             engine re-sends whole breaths, and a word of the text arriving
 //             again cannot be told from the reciter saying it out of place
 //             until the end, where diffRecitation tells them apart.
-function newAlignStream({ countExtras = false } = {}) {
-  return { finals: [], words: [], done: 0, carry: [], extras: 0, countExtras };
+function newAlignStream({ countExtras = false, textWords = null } = {}) {
+  return { finals: [], words: [], done: 0, carry: [], extras: 0, countExtras, textWords };
 }
 
 // A new recognizer session numbers its results from nothing again. What the
@@ -8791,13 +8812,13 @@ function foldFinishedReciteSegments(st, stream) {
   for (let i = stream.done; i < stream.finals.length; i++) {
     const seg = stream.finals[i];
     if (!seg) continue;
-    const add = cleanReciteWords(seg);
+    const add = cleanReciteWords(seg, stream.textWords);
     const carried = stream.carry.length;
     // A مدّ split can fall across the boundary between two segments, where
     // neither of them can see it alone.
     const last = stream.words[stream.words.length - 1];
     if (last && add.length) {
-      const joined = cleanReciteWords(`${last} ${add[0]}`);
+      const joined = cleanReciteWords(`${last} ${add[0]}`, stream.textWords);
       if (joined.length === 1) { stream.words[stream.words.length - 1] = joined[0]; add.shift(); }
     }
     if (add.length) {
@@ -8819,7 +8840,7 @@ function foldFinishedReciteSegments(st, stream) {
 // folded in, then the interim guess after them. The state only goes forward.
 function alignLiveResult(st, stream, interimText) {
   foldFinishedReciteSegments(st, stream);
-  const interim = cleanReciteWords(interimText);
+  const interim = cleanReciteWords(interimText, stream.textWords);
   placeReciteRun(st, stream.carry.length && interim.length ? [...stream.carry, ...interim] : interim);
   return st;
 }
