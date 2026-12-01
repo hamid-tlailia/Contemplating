@@ -1043,6 +1043,18 @@
       <p id="voice-breath-note" class="voice-breath-note hidden">أخضر: يسمعك، فأكمل. أحمر: لا يسمعك بعد. إن توقّفت لالتقاط النفس فانتظر النغمة والأخضر — ما يُقال قبلهما لا يصل.</p>
     </div>
 
+    <!-- Live: the ayah followed as it is recited. A word is written only once
+         it has been said; every word still ahead is the same blank, so
+         neither its text nor its length is shown before its time. -->
+    <div id="voice-live" class="voice-live hidden" aria-live="polite">
+      <p id="voice-live-count" class="voice-live-count"></p>
+      <div id="voice-live-words" class="voice-live-words"></div>
+      <p id="voice-live-note" class="voice-live-note"></p>
+    </div>
+
+    <!-- What the engine heard, kept read-only above the chips it is
+         corrected in, with earlier attempts on the same ayah. -->
+    <div id="voice-heard" class="voice-heard hidden"></div>
     <div id="voice-words-area" class="voice-words-area hidden"></div>
     <div id="voice-score-area" class="voice-score-area hidden"></div>
 
