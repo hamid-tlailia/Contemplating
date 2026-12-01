@@ -4879,6 +4879,57 @@ function quranModelDecode(samples, expected, tau) {
   return run;
 }
 
+// A long recitation, decoded in pieces cut at its own pauses. In one pass the
+// model drops words once the audio runs past a few phrases - a whole basmala,
+// half a line - and the longer it runs the more it drops (a clean recitation
+// of 145 s: 19 of 117 words lost, 0 of them ayah by ayah). So: pieces of
+// QM_PIECE_MIN-QM_PIECE_MAX seconds, each ended at the longest pause in its
+// last stretch (the quietest moment, if there is none), decoded with
+// QM_PIECE_PAD of the audio either side for context, and keeping only the
+// words whose middle falls inside the piece - so a word near a cut is heard
+// whole, once. Measured on a reciter's audio, clean and under noise
+// (pink at 10-0 dB, a fan, other reciters at 10 dB): 0-2 words wrong of 117.
+const QM_PIECE_MIN = 3, QM_PIECE_MAX = 10, QM_PIECE_PAUSE = 0.3, QM_PIECE_PAD = 0.5;
+function quranModelPieces(x) {
+  const F = QM_FRAME, nf = Math.floor(x.length / F);
+  if (x.length <= QM_PIECE_MAX * QM_RATE || nf < 4) return [0, x.length];
+  const le = new Float32Array(nf);
+  for (let i = 0; i < nf; i++) { let e = 0; for (let k = 0; k < F; k++) e += x[i * F + k] * x[i * F + k]; le[i] = Math.log(e / F + 1e-10); }
+  // Speech: a quarter of the way up from the room's floor to the voice.
+  const sorted = Array.from(le).sort((a, b) => a - b);
+  const lo = sorted[Math.floor(nf * 0.1)], hi = sorted[Math.floor(nf * 0.95)], th = lo + 0.25 * (hi - lo);
+  const per = QM_RATE / F, minRun = Math.round(QM_PIECE_PAUSE * per), fmin = Math.round(QM_PIECE_MIN * per), fmax = Math.round(QM_PIECE_MAX * per);
+  const cuts = [0];
+  let start = 0;
+  while (nf - start > fmax) {
+    let best = -1, bestLen = 0, run = 0;
+    for (let i = start + 1; i < start + fmax; i++) {
+      run = le[i] > th ? 0 : run + 1;
+      const mid = i - Math.floor(run / 2);
+      if (run >= minRun && mid >= start + fmin && run > bestLen) { bestLen = run; best = mid; }
+    }
+    if (best < 0) { let m = Infinity; for (let i = start + fmin; i < start + fmax; i++) if (le[i] < m) { m = le[i]; best = i; } }
+    cuts.push(best); start = best;
+  }
+  return [...cuts.map((c) => c * F), x.length].filter((c, i, a) => i === 0 || c > a[i - 1]);
+}
+async function quranModelDecodeLong(x, expected) {
+  const cuts = quranModelPieces(x);
+  if (cuts.length <= 2) return quranModelDecode(x.slice(), expected);
+  const pad = Math.round(QM_PIECE_PAD * QM_RATE), words = [], raws = [], regions = [];
+  let sure = 0, n = 0;
+  for (let j = 0; j + 1 < cuts.length; j++) {
+    const a = cuts[j], z = cuts[j + 1], a0 = Math.max(0, a - pad), z0 = Math.min(x.length, z + pad);
+    const r = await quranModelDecode(x.slice(a0, z0), expected);
+    const inside = (w) => { const m = a0 + (w.start + w.end) / 2; return m >= a && m < z; };
+    words.push(...(r.words || []).filter(inside).map((w) => w.text));
+    raws.push(r.raw || "");
+    regions.push(...(r.regions || []));
+    if (r.confidence) { sure += r.confidence; n++; }
+  }
+  return { text: words.join(" "), raw: raws.filter(Boolean).join(" "), regions, confidence: n ? sure / n : 0, pieces: cuts.length - 1 };
+}
+
 // The model hears a stretch of audio at once rather than word by word. Two
 // uses, two ways of hearing:
 //
@@ -4889,10 +4940,9 @@ function quranModelDecode(samples, expected, tau) {
 //                   placed as the repeat it is, the way it takes the browser
 //                   engine re-sending a breath.
 //   at the end      for the voice window's check, the whole recitation is
-//                   decoded in one pass (finish({ full: true })), and that is
-//                   the final result and the transcript that is graded. Cut
-//                   into pieces, a word at a cut came out wrong as often as
-//                   not; whole, the model makes the fewest mistakes it can.
+//                   decoded again (finish({ full: true })), in pieces cut at
+//                   its own pauses (quranModelDecodeLong), and that is the
+//                   final result and the transcript that is graded.
 const QM_RATE = 16000;
 const QM_FRAME = 480;                 // 30 ms, for telling speech from silence
 const QM_PAUSE = 0.45 * QM_RATE;
@@ -5060,7 +5110,8 @@ class QuranModelRecognition {
       if (this._decoding) await this._decoding;
       if (this._speech >= QM_MIN_SPEECH) {
         const from = full ? 0 : Math.max(this._winStart, this._heard - QM_WINDOW);
-        const r = await quranModelDecode(this._since(from), this._expected());
+        const r = full ? await quranModelDecodeLong(this._since(from), this._expected())
+          : await quranModelDecode(this._since(from), this._expected());
         this.lastRaw = r.raw || r.text || "";
         this.lastRegions = r.regions || [];
         this._send(r.text || "", r.confidence, true);

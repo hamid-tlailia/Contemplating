@@ -72,6 +72,37 @@ const cases = {
     });
   },
 
+  "نافذة اختبار التسميع: تلاوةٌ طويلة (الفاتحة ثم آية الكرسي) تُفكّ قطعًا عند الوقفات": async () => {
+    const refs = [[1, 1], [1, 2], [1, 3], [1, 4], [1, 5], [1, 6], [1, 7], [2, 255]];
+    const wav = reciterWav("rifai-fatiha-kursi", "Hani_Rifai_192kbps", refs, 1.0);
+    if (!wav) return { pass: true, info: "تُخطّى: لا ffmpeg" };
+    return withMic(wav, async (browser) => {
+      const { page, errs } = await boot(browser, { ayahs: [[1, 1, 7], [2, 255, 255]], ctxOptions: NET, fakeSR: false, state: { voiceEngine: "model" } });
+      const r = await page.evaluate(async (refs) => {
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        await loadQuranModel();
+        const text = refs.map(([s, a]) => state.ayahs[`${s}:${a}`].text).join(" ");
+        window.__cb = [];
+        openVoiceModal(text, (a) => __cb.push(a), {});
+        await wait(50);
+        let pieces = 0;
+        const real = window.quranModelDecodeLong;
+        window.quranModelDecodeLong = async (...a) => { const o = await real(...a); pieces = o.pieces || 1; return o; };
+        document.getElementById("btn-voice-mic").click();
+        await wait(100000);
+        document.getElementById("btn-voice-mic").click();
+        for (let i = 0; i < 80 && !document.querySelector(".voice-word-chip"); i++) await wait(250);
+        const chips = [...document.querySelectorAll(".voice-word-chip")].map((c) => c.textContent).join(" ");
+        const d = diffRecitation(text, chips);
+        const slips = Math.max(d.result.filter((x) => !x.ok && !x.extra).length, d.extras);
+        const wrong = d.result.filter((x) => !x.ok).map((x) => (x.extra ? "+" : "-") + x.word).join(" ");
+        return { words: quranWords(text).length, pieces, slips, wrong, live: document.getElementById("voice-live-count").textContent };
+      }, refs);
+      return { pass: r.pieces > 1 && r.slips <= 2 && !errs.length,
+        info: `${r.words} كلمة · ${r.pieces} قطعة · «${r.live}» · أخطاء ${r.slips}${r.wrong ? ` (${r.wrong})` : ""}${errs.length ? " · " + errs : ""}` };
+    });
+  },
+
   "«سمِّع على الصفحة»: الفاتحة كاملة بالنموذج بلا تعثّر": async () => {
     const wav = reciterWav("rifai-fatiha", "Hani_Rifai_192kbps", [1, 2, 3, 4, 5, 6, 7].map((n) => [1, n]), 0.9);
     if (!wav) return { pass: true, info: "تُخطّى: لا ffmpeg" };

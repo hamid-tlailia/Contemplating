@@ -22,6 +22,7 @@ node tests/recite-mic.test.js      # ميكروفون «سمِّع على الص
 node tests/model-spelling.test.js  # المطابِق يقبل كلمات القرآن كلّها كما يكتبها نموذج التلاوة
 node tests/model-engine.test.js    # نموذج التلاوة محرّكًا: النموذج الحقيقيّ وتلاوةٌ حقيقية في الميكروفون
 node tests/model-guided.test.js    # التوجيه بالآية: يصحّح سوء السمع ولا يخفي خطأ القارئ (TAU=… لتجربة عتبةٍ أخرى)
+node tests/model-long.test.js      # تلاوةٌ طويلة (2.5 دقيقة) تُفكّ قطعًا عند وقفاتها، نقيّةً وتحت الضجيج وبجودة هاتف
 ```
 
 `model-engine` يحتاج اتصالًا في أوّل تشغيل (Hugging Face وjsDelivr) وffmpeg، ويستعمل
