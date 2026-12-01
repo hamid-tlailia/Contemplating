@@ -64,8 +64,8 @@ const FAKE_SR = () => {
 };
 
 // 9191 serves this checkout; 9192 the baseline (see tests/server.js).
-async function boot(browser, { port = 9191, ayahs = [], state = {}, surahs = [], viewport = { width: 411, height: 891 }, dpr = 1 } = {}) {
-  const ctx = await browser.newContext({ viewport, deviceScaleFactor: dpr });
+async function boot(browser, { port = 9191, ayahs = [], state = {}, surahs = [], viewport = { width: 411, height: 891 }, dpr = 1, ctxOptions = {}, fakeSR = true } = {}) {
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: dpr, ...ctxOptions });
   const page = await ctx.newPage();
   const errs = [];
   page.on("pageerror", (e) => errs.push(e.message));
@@ -74,7 +74,7 @@ async function boot(browser, { port = 9191, ayahs = [], state = {}, surahs = [],
   const all = [...new Set([...surahs, ...ayahs.map((x) => x[0])])];
   await page.route("**/v1/surah", (r) => r.fulfill({ json: { data: all.map((n) => { const d = SURAH(n); return { number: n, name: d.name, englishName: d.englishName, englishNameTranslation: "x", numberOfAyahs: d.numberOfAyahs, revelationType: d.revelationType }; }) } }));
   for (const n of all) await page.route(new RegExp(`/v1/surah/${n}/`), (r) => r.fulfill({ json: { data: SURAH(n) } }));
-  await page.addInitScript(FAKE_SR);
+  if (fakeSR) await page.addInitScript(FAKE_SR);
   await page.addInitScript(([a, st]) => {
     localStorage.setItem("tadabbur_state_v1", JSON.stringify({ ayahs: a, activity: {}, points: 0, masteredCounts: {}, pointerRestored: true, ...st }));
     Object.defineProperty(navigator, "serviceWorker", { get: () => undefined });
@@ -87,4 +87,25 @@ async function boot(browser, { port = 9191, ayahs = [], state = {}, surahs = [],
 // Deterministic randomness, so a failing scenario can be replayed.
 function rng(seed) { let x = seed >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; }
 
-module.exports = { chromium, SURAH, ok, memorized, boot, rng };
+// A recitation as a WAV the browser can be told is its microphone
+// (--use-file-for-fake-audio-capture): a reciter's ayahs from everyayah.com,
+// joined with a short silence between them. Needs ffmpeg; null without it.
+function reciterWav(name, reciter, refs, gap = 0.9) {
+  const file = path.join(DATA, `${name}.wav`);
+  if (fs.existsSync(file)) return file;
+  try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); } catch (e) { return null; }
+  fs.mkdirSync(DATA, { recursive: true });
+  const parts = refs.map(([s, a]) => {
+    const id = String(s).padStart(3, "0") + String(a).padStart(3, "0");
+    const mp3 = path.join(DATA, `${reciter}-${id}.mp3`);
+    if (!fs.existsSync(mp3)) execFileSync("curl", ["-sf", `https://everyayah.com/data/${reciter}/${id}.mp3`, "-o", mp3]);
+    return mp3;
+  });
+  const inputs = parts.flatMap((p) => ["-i", p]);
+  const filter = parts.map((_, i) => `[${i}:a]aresample=48000,aformat=channel_layouts=mono,apad=pad_dur=${gap}[a${i}]`).join(";") +
+    `;${parts.map((_, i) => `[a${i}]`).join("")}concat=n=${parts.length}:v=0:a=1[out]`;
+  execFileSync("ffmpeg", ["-loglevel", "error", "-y", ...inputs, "-filter_complex", filter, "-map", "[out]", "-ar", "48000", "-ac", "1", file]);
+  return file;
+}
+
+module.exports = { chromium, SURAH, ok, memorized, boot, rng, reciterWav };

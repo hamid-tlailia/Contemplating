@@ -1,0 +1,129 @@
+// The Quran model as the recognition engine, end to end: the real model, a real
+// recitation played into the microphone (--use-file-for-fake-audio-capture),
+// and the app's own screens - the voice window and «سمِّع على الصفحة».
+// Needs network for the first download (Hugging Face, jsDelivr) and ffmpeg.
+const { chromium, ok, boot, reciterWav } = require("./lib.js");
+
+const NET = { ignoreHTTPSErrors: true, permissions: ["microphone"] };
+async function withMic(wav, fn) {
+  const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}%noloop`] });
+  try { return await fn(browser); } finally { await browser.close(); }
+}
+
+const cases = {
+  "الإعدادات: اختيار النموذج يُنزّله ويقول ذلك": async () => {
+    const browser = await chromium.launch();
+    const { page, errs } = await boot(browser, { ayahs: [[1, 1, 7]], ctxOptions: NET, fakeSR: false });
+    const r = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+      const field = document.getElementById("voice-engine-field");
+      const sel = document.getElementById("voice-engine-select");
+      const before = document.getElementById("voice-engine-note").textContent;
+      sel.value = "model"; sel.dispatchEvent(new Event("change"));
+      const notes = [];
+      for (let i = 0; i < 120 && quranModel.state !== "ready" && quranModel.state !== "failed"; i++) { await wait(250); notes.push(document.getElementById("voice-engine-note").textContent); }
+      return { shown: !field.classList.contains("hidden"), before, during: notes.find((n) => /يُنزَّل…/.test(n)) || "", after: document.getElementById("voice-engine-note").textContent,
+        saved: JSON.parse(localStorage.getItem("tadabbur_state_v1")).voiceEngine, state: quranModel.state };
+    });
+    await browser.close();
+    return { pass: r.shown && r.state === "ready" && r.saved === "model" && /جاهز/.test(r.after) && !errs.length,
+      info: `ظاهر ${r.shown} · محفوظ «${r.saved}» · أثناءه «${r.during.slice(0, 40)}» · بعده «${r.after.slice(0, 30)}»${errs.length ? " · " + errs : ""}` };
+  },
+
+  "نافذة اختبار التسميع: آية الكرسي بصوت القارئ تنجح بالنموذج": async () => {
+    const wav = reciterWav("rifai-2-255", "Hani_Rifai_192kbps", [[2, 255]], 1.5);
+    if (!wav) return { pass: true, info: "تُخطّى: لا ffmpeg" };
+    return withMic(wav, async (browser) => {
+      const { page, errs } = await boot(browser, { ayahs: [[2, 255, 255]], ctxOptions: NET, fakeSR: false, state: { voiceEngine: "model" } });
+      const r = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        await loadQuranModel();
+        window.__cb = [];
+        openVoiceModal(state.ayahs["2:255"].text, (a) => __cb.push(a), {});
+        await wait(50);
+        const kind = (() => { const r = createVoiceRecognitionInstance(); return r.constructor.name; })();
+        document.getElementById("btn-voice-mic").click();
+        const trace = []; let prev = -1, monotonic = true;
+        for (let t = 0; t < 60; t++) {
+          await wait(1000);
+          const said = document.querySelectorAll("#voice-live-words .vl-said").length;
+          if (said < prev) monotonic = false;
+          prev = said; trace.push(said);
+        }
+        document.getElementById("btn-voice-mic").click();
+        for (let i = 0; i < 40 && !document.querySelector(".voice-word-chip"); i++) await wait(250);
+        const chips = [...document.querySelectorAll(".voice-word-chip")].map((c) => c.textContent).join(" ");
+        const live = document.getElementById("voice-live-count").textContent;
+        document.getElementById("btn-voice-verify").click();
+        await wait(1200);
+        return { kind, trace: trace.filter((_, i) => i % 6 === 5).join(","), monotonic, live, chips: chips.split(" ").length, cb: __cb, score: document.getElementById("voice-score-area").textContent.slice(0, 60) };
+      });
+      return { pass: r.kind === "QuranModelRecognition" && r.monotonic && /50 \/ 50/.test(r.live) && r.cb[0] === 100 && !errs.length,
+        info: `${r.kind} · مباشر [${r.trace}] ثابت ${r.monotonic} · «${r.live}» · ${r.chips} كلمة · نجح ${JSON.stringify(r.cb)}${errs.length ? " · " + errs : ""}` };
+    });
+  },
+
+  "«سمِّع على الصفحة»: الفاتحة كاملة بالنموذج بلا تعثّر": async () => {
+    const wav = reciterWav("rifai-fatiha", "Hani_Rifai_192kbps", [1, 2, 3, 4, 5, 6, 7].map((n) => [1, n]), 0.9);
+    if (!wav) return { pass: true, info: "تُخطّى: لا ffmpeg" };
+    return withMic(wav, async (browser) => {
+      const { page, errs } = await boot(browser, { ayahs: [[1, 1, 7]], ctxOptions: NET, fakeSR: false, state: { voiceEngine: "model" } });
+      const r = await page.evaluate(async () => {
+        const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+        await loadQuranModel();
+        switchTab("review"); await wait(200);
+        openReciteSession({ kind: "surah", surah: 1, from: 1, to: 7 }); await wait(300);
+        document.getElementById("btn-recite-start").click(); await wait(200);
+        document.getElementById("btn-recite-mic").click();
+        const trace = [];
+        for (let t = 0; t < 55 && recitePointer < reciteFlat.length; t++) { await wait(1000); if (t % 5 === 4) trace.push(recitePointer); }
+        const done = !document.getElementById("recite-summary").classList.contains("hidden");
+        return { pointer: recitePointer, total: reciteFlat.length, stumbles: [...reciteStumbles].map((i) => reciteFlat[i].w), trace: trace.join(","), done,
+          alert: document.getElementById("recite-alert").textContent };
+      });
+      return { pass: r.pointer === r.total && !r.stumbles.length && r.done && !errs.length,
+        info: `المؤشّر ${r.pointer}/${r.total} [${r.trace}] · المُعلَّم ${JSON.stringify(r.stumbles)} · الملخّص ${r.done}${r.alert ? ` · «${r.alert}»` : ""}${errs.length ? " · " + errs : ""}` };
+    });
+  },
+
+  "تعذّر التنزيل: يُسمَّع بمحرّك المتصفّح ويقول ذلك": async () => {
+    const browser = await chromium.launch();
+    // Blocked before the model is chosen, so nothing can have loaded it first.
+    const { page, errs } = await boot(browser, { ayahs: [[1, 1, 7]], ctxOptions: NET });
+    await page.route(/huggingface\.co/, (r) => r.abort());
+    const r = await page.evaluate(async () => {
+      const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+      const sel = document.getElementById("voice-engine-select");
+      sel.value = "model"; sel.dispatchEvent(new Event("change"));
+      let failed = false; try { await loadQuranModel(); } catch (e) { failed = true; }
+      renderVoiceEngineNote();
+      const kind = createVoiceRecognitionInstance().constructor.name;
+      // And the window still hears, through the browser's engine.
+      window.__cb = [];
+      openVoiceModal("قُلْ هُوَ ٱللَّهُ أَحَدٌ", (a) => __cb.push(a), {}); await wait(50);
+      document.getElementById("btn-voice-mic").click(); await wait(60);
+      __final("قل هو الله احد"); await wait(30);
+      document.getElementById("btn-voice-mic").click(); await wait(100);
+      document.getElementById("btn-voice-verify").click(); await wait(1100);
+      return { failed, state: quranModel.state, kind, note: document.getElementById("voice-engine-note").textContent, cb: __cb };
+    });
+    await browser.close();
+    const unrelated = errs.filter((e) => !/huggingface|ERR_FAILED|Failed to load resource/.test(e));
+    return { pass: r.failed && r.state === "failed" && r.kind !== "QuranModelRecognition" && /تعذّر/.test(r.note) && r.cb[0] === 100 && !unrelated.length,
+      info: `فشل ${r.failed} · المحرّك ${r.kind || "SpeechRecognition"} · «${r.note.slice(0, 40)}» · نجح ${JSON.stringify(r.cb)}${unrelated.length ? " · " + unrelated : ""}` };
+  },
+};
+
+(async () => {
+  let bad = 0;
+  const only = process.argv[2];
+  for (const [name, fn] of Object.entries(cases)) {
+    if (only && !name.includes(only)) continue;
+    let r;
+    try { r = await fn(); } catch (e) { r = { pass: false, info: "توقّف: " + e.message.split("\n")[0] }; }
+    if (!r.pass) bad++;
+    console.log(`${ok(r.pass)} ${name} — ${r.info}`);
+  }
+  console.log(`\nفشل ${bad}`);
+  process.exitCode = bad ? 1 : 0;
+})();

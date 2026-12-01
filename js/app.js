@@ -1188,20 +1188,34 @@ function collapseSpelledLetters(text, correctWords) {
   return out.join(" ");
 }
 
-function mergeMaddSplits(text) {
+//
+// And never a word the text itself has. «ٱلْأَرْضِ إِلَّا», «إِلَٰهُكُمْ إِلَٰهٌۭ»,
+// «وَعَلَيْهَا وَعَلَى», «يَوْمَئِذٍۢ يَوْمٌ», «قَرَّبَا قُرْبَانًۭا»: each is two words of the
+// ayah where one begins the other, and both were said - the shorter one was
+// being taken for the engine's half-word and dropped, so a correct recitation
+// lost a word and was marked for it. Given the words of the text being
+// recited (as normalizeArabic writes them), a short word that is one of them
+// is kept.
+//
+// Nor the first half of the next word: a long مدّ can split a word in two,
+// and «ٱلرَّحْمَٰنِ ٱلرَّحِيمِ» comes back as «الرحمن الرح يم» - where «الرح» begins
+// «الرحمن» but is half of «الرحيم», which it makes with the word after it.
+function mergeMaddSplits(text, textWords) {
   const words = String(text || "").split(/\s+/).filter(Boolean);
   const out = [];
   const swallows = (shortW, longW) => {
     const a = normalizeArabic(shortW), b = normalizeArabic(longW);
+    if (textWords && textWords.has(a)) return false;
     return a.length >= 3 && b.length > a.length && b.length - a.length <= 3
       && a.length / b.length >= 0.6 && b.startsWith(a);
   };
-  for (const w of words) {
+  const halfOfNext = (i) => textWords && words[i + 1] && textWords.has(normalizeArabic(words[i] + words[i + 1]));
+  words.forEach((w, i) => {
     const prev = out[out.length - 1];
-    if (prev && swallows(prev, w)) { out[out.length - 1] = w; continue; }
-    if (prev && swallows(w, prev)) continue;
+    if (prev && swallows(prev, w)) { out[out.length - 1] = w; return; }
+    if (prev && swallows(w, prev) && !halfOfNext(i)) return;
     out.push(w);
-  }
+  });
   return out.join(" ");
 }
 
@@ -1388,6 +1402,12 @@ function arabicWordVariants(word, spokenElision = false) {
   if (spokenElision && !RADICAL_WAW_WORDS.has(normalizeArabic(merged))) {
     axes.push((w) => [w, w.replace(/\u0648[\u064B-\u065F\u0670]*\u0627(?=[\u064B-\u065F\u0670\u06D6-\u06ED]*$)/g, "")]);
   }
+  // A hamza's seat, heard, is the letter under it. Spelling drops the seat
+  // with the hamza (يؤمنون and يمنون are one word to it), and a recognizer that
+  // writes letters as they sound writes it as the letter: the Quran model
+  // reads ﴿يُؤْمِنُونَ﴾ as «يومنون» and ﴿أُو۟لَٰٓئِكَ﴾ as «اوليك» - it was trained to.
+  // Listening only: typed, the seat is spelling, and spelling is the test.
+  if (spokenElision) axes.push((w) => [w, w.replace(/\u0624/g, "\u0648").replace(/\u0626/g, "\u064A")]);
   let forms = [merged];
   // Deduplicated at every step: an axis that doesn't apply returns the form
   // unchanged, and without this each of them would double the list anyway -
@@ -4269,7 +4289,7 @@ function commitRangeAddition(surahNumber, surahName, plan) {
 const SpeechRecognitionImpl = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 function voiceSupported() {
-  return !!SpeechRecognitionImpl;
+  return !!SpeechRecognitionImpl || (state.voiceEngine === "model" && quranModelSupported());
 }
 
 // Speech recognition rarely returns words 1:1 with the reference text (it can
@@ -4310,7 +4330,7 @@ function diffRecitation(correctText, transcript) {
   // path the in-review «اختبر بالتسميع» takes, and a مدّ split into two there
   // scored as a missed word just the same.
   const cleaned = stripRecitationPreamble(
-    collapseSpelledLetters(mergeMaddSplits(mergeDetachedConjunctions(transcript)), correctWords),
+    collapseSpelledLetters(mergeMaddSplits(mergeDetachedConjunctions(transcript), textWordSet(correctWords)), correctWords),
     correctWords);
   const saidWords = cleaned.split(/\s+/).filter(Boolean);
 
@@ -4512,7 +4532,7 @@ let voiceModalShouldContinue = false;
 let voiceModalBaseText = ""; // text folded in from completed sessions before the current one
 let voiceModalFinalSegments = []; // this session's final results, indexed by result index
 let voiceModalLiveTranscript = ""; // the full merged transcript so far, kept live so stopping needs no extra step
-const VOICE_FATAL_ERRORS = new Set(["not-allowed", "audio-capture", "service-not-allowed"]);
+const VOICE_FATAL_ERRORS = new Set(["not-allowed", "audio-capture", "service-not-allowed", "quran-model-unavailable"]);
 
 // Merges this session's result segments into one deduped string. Folds each
 // segment in through mergeSessionText rather than appending it outright:
@@ -4738,12 +4758,336 @@ function playListeningCue() {
 }
 
 function createVoiceRecognitionInstance() {
+  if (quranModelChosen()) return new QuranModelRecognition();
   const recognition = new SpeechRecognitionImpl();
   recognition.lang = "ar-SA";
   recognition.continuous = true;
   recognition.interimResults = true;
   recognition.maxAlternatives = 1;
   return recognition;
+}
+
+// ---------- The Quran recitation model (an optional engine) ----------
+//
+// The browser's recognizer is a dictation engine for everyday Arabic,
+// running on Google's servers: it ends its session on every breath, sends
+// what it heard again after a pause, and was never taught what a مدّ or a
+// غنّة sounds like. quran-asr-tiny (https://huggingface.co/Abdou/quran-asr-tiny,
+// MIT, 19 MB) was trained on recitation - 38 professional reciters and about
+// a hundred hours of ordinary people reciting into a phone - and runs on the
+// phone itself, in a worker (js/quran-asr-worker.js).
+//
+// It is chosen in the settings, beside the browser's engine, not in place of
+// it: the browser's stays the default until this one has proved itself.
+// Everything downstream is unchanged, because QuranModelRecognition behaves
+// like the browser's SpeechRecognition: start/stop/abort, onaudiostart,
+// onresult with interim and final results, onerror, onend. The voice window
+// and the recite page follow it through the same alignment and grade it
+// through the same diffRecitation.
+const quranModel = { worker: null, state: "idle", loading: null, progress: 0, listeners: new Set(), chain: Promise.resolve(), busy: false, nextId: 1, waiting: new Map() };
+
+function quranModelSupported() {
+  return !!(window.Worker && window.WebAssembly && (window.AudioContext || window.webkitAudioContext) &&
+    window.AudioWorkletNode && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+}
+
+// Chosen, usable here, and not known to have failed to load on this visit.
+function quranModelChosen() {
+  return state.voiceEngine === "model" && quranModelSupported() && quranModel.state !== "failed";
+}
+
+function onQuranModelChange(fn) { quranModel.listeners.add(fn); return () => quranModel.listeners.delete(fn); }
+function quranModelNotify() { quranModel.listeners.forEach((fn) => { try { fn(quranModel); } catch (e) { /* a listener's own problem */ } }); }
+
+// Downloads it once (it is kept in the browser's cache after that) and starts
+// it. Every caller waiting for it gets the same promise.
+function loadQuranModel() {
+  if (quranModel.state === "ready") return Promise.resolve();
+  if (quranModel.loading) return quranModel.loading;
+  quranModel.state = "loading";
+  quranModel.progress = 0;
+  quranModelNotify();
+  quranModel.loading = new Promise((resolve, reject) => {
+    let worker;
+    try { worker = new Worker("/js/quran-asr-worker.js"); } catch (e) { reject(e); return; }
+    quranModel.worker = worker;
+    worker.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "progress") {
+        quranModel.progress = m.total ? m.loaded / m.total : 0;
+        quranModelNotify();
+      } else if (m.type === "ready") {
+        quranModel.state = "ready";
+        quranModel.cached = !!m.cached;
+        quranModelNotify();
+        resolve();
+      } else if (m.type === "result" || m.type === "error") {
+        const w = quranModel.waiting.get(m.id);
+        if (w) { quranModel.waiting.delete(m.id); m.type === "error" ? w.reject(new Error(m.message)) : w.resolve(m); }
+        else if (m.type === "error" && quranModel.state === "loading") reject(new Error(m.message));
+      }
+    };
+    worker.onerror = (e) => reject(new Error(e.message || "worker"));
+    worker.postMessage({ type: "load" });
+  }).catch((err) => {
+    quranModel.state = "failed";
+    quranModel.loading = null;
+    if (quranModel.worker) { try { quranModel.worker.terminate(); } catch (e) { /* gone */ } }
+    quranModel.worker = null;
+    quranModelNotify();
+    throw err;
+  });
+  return quranModel.loading;
+}
+
+// What the settings say under the engine choice: what each one is, and - for
+// the model - how far its download has got.
+function renderVoiceEngineNote() {
+  const note = document.getElementById("voice-engine-note");
+  if (!note) return;
+  if (state.voiceEngine !== "model") {
+    note.textContent = "محرّك الإملاء في متصفّحك، على خوادم Google: يحتاج اتصالًا، ولم يُصنع للتلاوة.";
+    return;
+  }
+  const s = quranModel.state;
+  note.textContent =
+    s === "ready" ? "✓ جاهز — نموذجٌ مدرَّب على التلاوة يعمل على هاتفك، والصوت لا يغادره. يعمل دون اتصال."
+    : s === "loading" ? `يُنزَّل… ${Math.round(quranModel.progress * 100)}٪ (نحو ٢٢ ميغابايت، مرّةً واحدة)`
+    : s === "failed" ? "تعذّر تنزيله الآن — يُسمَّع بمحرّك المتصفّح حتى يتوفّر. اختره مرّة أخرى للمحاولة."
+    : "يُنزَّل مرّةً واحدة (نحو ٢٢ ميغابايت) حين تبدأ أوّل تسميع، ثمّ يعمل على هاتفك دون اتصال.";
+}
+
+// Chosen in an earlier visit: started quietly once the app has settled, so
+// the first recitation does not wait for it.
+function preloadQuranModel() {
+  if (state.voiceEngine !== "model" || !quranModelSupported()) return;
+  const go = () => loadQuranModel().catch(() => {});
+  if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 5000 }); else setTimeout(go, 3000);
+}
+
+// One decode at a time - the model runs one - in the order asked.
+function quranModelDecode(samples) {
+  const run = quranModel.chain.then(() => new Promise((resolve, reject) => {
+    const id = quranModel.nextId++;
+    quranModel.busy = true;
+    quranModel.waiting.set(id, { resolve, reject });
+    quranModel.worker.postMessage({ type: "decode", id, samples }, [samples.buffer]);
+  })).finally(() => { quranModel.busy = false; });
+  quranModel.chain = run.catch(() => {});
+  return run;
+}
+
+// The model hears a stretch of audio at once rather than word by word. Two
+// uses, two ways of hearing:
+//
+//   while reciting  the last QM_WINDOW of audio is decoded again every QM_TICK
+//                   (from the last breath, if that is nearer), and what the
+//                   model writes is the interim result. It guides - the
+//                   alignment takes a window that repeats what it already
+//                   placed as the repeat it is, the way it takes the browser
+//                   engine re-sending a breath.
+//   at the end      for the voice window's check, the whole recitation is
+//                   decoded in one pass (finish({ full: true })), and that is
+//                   the final result and the transcript that is graded. Cut
+//                   into pieces, a word at a cut came out wrong as often as
+//                   not; whole, the model makes the fewest mistakes it can.
+const QM_RATE = 16000;
+const QM_FRAME = 480;                 // 30 ms, for telling speech from silence
+const QM_PAUSE = 0.45 * QM_RATE;
+const QM_PREROLL = 0.3 * QM_RATE;
+const QM_MIN_SPEECH = 0.25 * QM_RATE;
+const QM_WINDOW = 8 * QM_RATE;
+const QM_KEEP = 240 * QM_RATE;        // the longest recitation kept for the one-pass check
+const QM_TICK = 700;
+const QM_CAPTURE = "class C extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('tadabbur-capture',C)";
+
+class QuranModelRecognition {
+  constructor() {
+    this.lang = "ar-SA"; this.continuous = true; this.interimResults = true; this.maxAlternatives = 1;
+    // It does not end its session on a pause the way the browser's engine
+    // does, so the watchdogs that catch a silent engine leave it alone.
+    this.selfSustaining = true;
+    this.onresult = this.onaudiostart = this.onaudioend = this.onerror = this.onend = null;
+    this._running = false;
+  }
+
+  start() {
+    if (this._running) throw new Error("InvalidStateError");
+    this._running = true;
+    this._chunks = []; this._len = 0;       // what has been heard, up to QM_KEEP of it
+    this._dropped = 0;                      // how much older audio has been let go of
+    this._heard = 0;                        // samples heard in all
+    this._speech = 0;                       // how much of it was speech
+    this._lastSpeech = -Infinity; this._inSpeech = false; this._floor = null;
+    this._winStart = 0;                     // where the live window may begin: the last breath
+    this._decodedAt = -1;
+    this._phrase = null;                    // a phrase ended by a breath, to decode once more whole
+    this._rest = new Float32Array(0);
+    this._decoding = null;
+    this._text = "";
+    this._openAudio();
+  }
+
+  async _openAudio() {
+    try { await loadQuranModel(); } catch (e) { this._fail("quran-model-unavailable"); return; }
+    if (!this._running) return;
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } }); }
+    catch (e) { this._fail(e && (e.name === "NotAllowedError" || e.name === "SecurityError") ? "not-allowed" : "audio-capture"); return; }
+    if (!this._running) { stream.getTracks().forEach((t) => t.stop()); return; }
+    this._stream = stream;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      try { this._ctx = new AC({ sampleRate: QM_RATE }); } catch (e) { this._ctx = new AC(); }
+      await this._ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([QM_CAPTURE], { type: "application/javascript" })));
+      if (!this._running) { this._release(); return; }
+      const src = this._ctx.createMediaStreamSource(stream);
+      const node = new AudioWorkletNode(this._ctx, "tadabbur-capture");
+      const mute = this._ctx.createGain();
+      mute.gain.value = 0;
+      src.connect(node); node.connect(mute); mute.connect(this._ctx.destination);
+      node.port.onmessage = (e) => this._running && this._take(e.data);
+      this._node = node;
+    } catch (e) { this._fail("audio-capture"); return; }
+    if (this.onaudiostart) this.onaudiostart();
+    this._timer = setInterval(() => this._tick(), QM_TICK);
+  }
+
+  // Audio from the microphone, at whatever rate the browser gave.
+  _take(chunk) {
+    const rate = this._ctx.sampleRate;
+    let x = chunk;
+    if (rate !== QM_RATE) {
+      const ratio = rate / QM_RATE, out = new Float32Array(Math.floor(chunk.length / ratio));
+      for (let i = 0; i < out.length; i++) out[i] = chunk[Math.floor(i * ratio)];
+      x = out;
+    }
+    const all = new Float32Array(this._rest.length + x.length);
+    all.set(this._rest); all.set(x, this._rest.length);
+    let o = 0;
+    for (; o + QM_FRAME <= all.length; o += QM_FRAME) this._frame(all.slice(o, o + QM_FRAME));
+    this._rest = all.slice(o);
+  }
+
+  _frame(f) {
+    let e = 0; for (let i = 0; i < f.length; i++) e += f[i] * f[i];
+    const rms = Math.sqrt(e / f.length);
+    // The room's own level, followed quickly downward and slowly upward.
+    this._floor = this._floor == null ? rms : rms < this._floor ? this._floor * 0.7 + rms * 0.3 : this._floor * 0.998 + rms * 0.002;
+    this._chunks.push(f); this._len += f.length; this._heard += f.length;
+    while (this._len > QM_KEEP) { const c = this._chunks.shift(); this._len -= c.length; this._dropped += c.length; }
+    if (rms > Math.max(0.006, this._floor * 2.5)) {
+      // Speech after a breath: the live window starts here, a moment before it.
+      if (!this._inSpeech && this._heard - this._lastSpeech > QM_PAUSE) this._winStart = Math.max(0, this._heard - QM_PREROLL);
+      this._speech += f.length;
+      this._lastSpeech = this._heard;
+      this._inSpeech = true;
+    } else if (this._inSpeech && this._heard - this._lastSpeech > QM_PAUSE) {
+      // A breath. The phrase it ends is decoded once more, whole: the last
+      // window was taken while its final word was still being said, and the
+      // next one will start after it.
+      this._inSpeech = false;
+      this._phrase = { from: Math.max(this._winStart, this._heard - QM_WINDOW), to: this._heard };
+      this._tick();
+    }
+  }
+
+  // The audio from absolute sample `from` to `to` (now, by default).
+  _since(from, to = this._heard) {
+    const start = Math.max(0, from - this._dropped);
+    const end = Math.min(this._len, Math.max(start, to - this._dropped));
+    const out = new Float32Array(end - start);
+    let o = 0, at = 0;
+    for (const c of this._chunks) {
+      const a = Math.max(0, start - at), b = Math.min(c.length, end - at);
+      if (a < b) { out.set(c.subarray(a, b), o); o += b - a; }
+      at += c.length;
+      if (at >= end) break;
+    }
+    return out;
+  }
+
+  _tick() {
+    if (!this._running || this._decoding || this._speech < QM_MIN_SPEECH) return;
+    let samples;
+    if (this._phrase) {
+      // A phrase a breath has just ended comes first, and is never skipped.
+      samples = this._since(this._phrase.from, this._phrase.to);
+      this._phrase = null;
+    } else {
+      // Nothing new said since the last decode: nothing to do.
+      if (this._lastSpeech <= this._decodedAt) return;
+      this._decodedAt = this._heard;
+      samples = this._since(Math.max(this._winStart, this._heard - QM_WINDOW));
+    }
+    this._decoding = quranModelDecode(samples)
+      .then((r) => { if (this._running) this._send(r.text || "", r.confidence, false); })
+      .catch(() => {})
+      .finally(() => { this._decoding = null; if (this._phrase) this._tick(); });
+  }
+
+  // One result slot for the whole recitation: each window replaces the last,
+  // and the end replaces them all.
+  _send(text, confidence, isFinal) {
+    this._text = text;
+    const results = [{ 0: { transcript: text, confidence: confidence || 0 }, length: 1, isFinal }];
+    if (this.onresult) this.onresult({ results, resultIndex: 0 });
+  }
+
+  // Ends the recitation the way stop() does on the browser's engine: what was
+  // said up to now is decoded and sent as final first, and the promise
+  // resolves once it has been - so the last words said before the button was
+  // pressed are not lost. full: the whole recitation in one pass, for a
+  // transcript that is going to be graded; otherwise only its last window.
+  async finish({ full = false } = {}) {
+    if (!this._running) return;
+    this._running = false;
+    clearInterval(this._timer);
+    if (this._node) this._node.port.onmessage = null;
+    try {
+      if (this._decoding) await this._decoding;
+      if (this._speech >= QM_MIN_SPEECH) {
+        const from = full ? 0 : Math.max(this._winStart, this._heard - QM_WINDOW);
+        const r = await quranModelDecode(this._since(from));
+        this._send(r.text || "", r.confidence, true);
+      } else if (this._text) {
+        this._send(this._text, 0, true);
+      }
+    } catch (e) {
+      if (this._text) this._send(this._text, 0, true);
+    }
+    this._release();
+    if (this.onaudioend) this.onaudioend();
+    if (this.onend) this.onend();
+  }
+
+  stop() { this.finish(); }
+
+  abort() {
+    const wasOpen = this._running;
+    this._running = false;
+    clearInterval(this._timer);
+    this._release();
+    if (!wasOpen) return;
+    setTimeout(() => {
+      if (this.onerror) this.onerror({ error: "aborted" });
+      if (this.onend) this.onend();
+    }, 0);
+  }
+
+  _fail(code) {
+    this._running = false;
+    clearInterval(this._timer);
+    this._release();
+    if (this.onerror) this.onerror({ error: code });
+    if (this.onend) this.onend();
+  }
+
+  _release() {
+    if (this._node) { try { this._node.port.onmessage = null; this._node.disconnect(); } catch (e) { /* gone */ } this._node = null; }
+    if (this._stream) { this._stream.getTracks().forEach((t) => t.stop()); this._stream = null; }
+    if (this._ctx) { try { this._ctx.close(); } catch (e) { /* closed */ } this._ctx = null; }
+  }
 }
 
 // A start() call right after a previous session's onend can throw
@@ -4944,19 +5288,34 @@ function checkVoiceModalRecognition() {
     voiceModalWatchdog = null;
     return;
   }
-  // In the background the browser takes the microphone away by design.
-  if (document.hidden) { voiceModalLastEventAt = Date.now(); return; }
+  // In the background the browser takes the microphone away by design. And
+  // the Quran model does not go quiet the way the browser's engine does.
+  if (document.hidden || (voiceModalRecognition && voiceModalRecognition.selfSustaining)) { voiceModalLastEventAt = Date.now(); return; }
   const quiet = Date.now() - voiceModalLastEventAt;
   if ((voiceModalWaking && quiet > RECITE_WAKE_TIMEOUT) || quiet > RECITE_SILENT_TIMEOUT) reopenVoiceModalRecognition();
 }
 
-function stopVoiceModalRecording() {
+// True while the Quran model finishes decoding what was said last.
+let voiceModalFinishing = false;
+
+async function stopVoiceModalRecording() {
   voiceModalShouldContinue = false;
+  // The Quran model hears a stretch once it has been said; what was said just
+  // before the button was pressed is still being decoded, and the transcript
+  // waits for it rather than leaving the last words behind.
+  const recognition = voiceModalRecognition;
+  if (recognition && recognition.finish) {
+    voiceModalFinishing = true;
+    setVoiceMicState("resuming");
+    document.getElementById("voice-status-text").textContent = "لحظة… يُكمل ما سمعه.";
+    try { await recognition.finish({ full: true }); } catch (e) { /* what arrived stands */ }
+    voiceModalFinishing = false;
+  }
   dropVoiceModalRecognition();
   setVoiceMicState("idle");
   // The same text as before - the live tracking only ever guided; what is
   // graded is still the merged transcript, through diffRecitation.
-  const transcript = mergeMaddSplits(mergeDetachedConjunctions(voiceModalLiveTranscript.trim()));
+  const transcript = mergeMaddSplits(mergeDetachedConjunctions(voiceModalLiveTranscript.trim()), textWordSet(quranWords(voiceModalCorrectText)));
   if (voiceLive) voiceLive.stopped = true;
   paintVoiceLive();
   if (!transcript) {
@@ -4997,7 +5356,7 @@ function startVoiceLive() {
     ayahStart: [0],
     pointer: 0,
     stumbles: new Set(),
-    stream: newAlignStream({ countExtras: true }),
+    stream: newAlignStream({ countExtras: true, textWords: textWordSet(words) }),
     lowConfidence: false,
     stopped: false,
     slots: [],
@@ -5171,10 +5530,11 @@ function verifyVoiceModal() {
 // (recognition.stop() finalizes whatever was captured and fires onend) -
 // needed now that continuous recognition won't stop on its own.
 on("btn-voice-mic", "click", () => {
+  if (voiceModalFinishing) return;
   if (voiceModalShouldContinue) stopVoiceModalRecording();
   else startVoiceModalRecording();
 });
-on("btn-voice-retry", "click", startVoiceModalRecording);
+on("btn-voice-retry", "click", () => { if (!voiceModalFinishing) startVoiceModalRecording(); });
 on("btn-voice-verify", "click", verifyVoiceModal);
 on("btn-voice-close", "click", closeVoiceModal);
 on("voice-modal-overlay", "click", (e) => {
@@ -7802,7 +8162,7 @@ function startRecitePage(opts) {
   reciteStumbles = new Set();
   recitePeeked = new Set();
   clearReciteAlert();
-  reciteStream = newAlignStream();
+  reciteStream = newAlignStream({ textWords: textWordSet(reciteFlat.map((f) => f.w)) });
 
   // Carrying on from a saved place puts the pointer there; everything before
   // it stands written, because it was recited - on an earlier evening.
@@ -8737,8 +9097,14 @@ function placeReciteRun(st, words) {
 // for an answer that was settled. A long recitation was paying for its own
 // length on every word. Now the cost is the length of the breath, and a
 // pause resets it.
-function cleanReciteWords(text) {
-  return mergeMaddSplits(mergeDetachedConjunctions(text || "")).split(/\s+/).filter(Boolean);
+function cleanReciteWords(text, textWords) {
+  return mergeMaddSplits(mergeDetachedConjunctions(text || ""), textWords).split(/\s+/).filter(Boolean);
+}
+
+// The words of a text as normalizeArabic writes them - what mergeMaddSplits
+// asks before taking a short word for the engine's half of a long one.
+function textWordSet(words) {
+  return new Set((words || []).map((w) => normalizeArabic(w)).filter(Boolean));
 }
 
 // A segment the engine has marked final will not change again, so it is
@@ -8763,8 +9129,8 @@ function cleanReciteWords(text) {
 //             engine re-sends whole breaths, and a word of the text arriving
 //             again cannot be told from the reciter saying it out of place
 //             until the end, where diffRecitation tells them apart.
-function newAlignStream({ countExtras = false } = {}) {
-  return { finals: [], words: [], done: 0, carry: [], extras: 0, countExtras };
+function newAlignStream({ countExtras = false, textWords = null } = {}) {
+  return { finals: [], words: [], done: 0, carry: [], extras: 0, countExtras, textWords };
 }
 
 // A new recognizer session numbers its results from nothing again. What the
@@ -8791,13 +9157,13 @@ function foldFinishedReciteSegments(st, stream) {
   for (let i = stream.done; i < stream.finals.length; i++) {
     const seg = stream.finals[i];
     if (!seg) continue;
-    const add = cleanReciteWords(seg);
+    const add = cleanReciteWords(seg, stream.textWords);
     const carried = stream.carry.length;
     // A مدّ split can fall across the boundary between two segments, where
     // neither of them can see it alone.
     const last = stream.words[stream.words.length - 1];
     if (last && add.length) {
-      const joined = cleanReciteWords(`${last} ${add[0]}`);
+      const joined = cleanReciteWords(`${last} ${add[0]}`, stream.textWords);
       if (joined.length === 1) { stream.words[stream.words.length - 1] = joined[0]; add.shift(); }
     }
     if (add.length) {
@@ -8819,7 +9185,7 @@ function foldFinishedReciteSegments(st, stream) {
 // folded in, then the interim guess after them. The state only goes forward.
 function alignLiveResult(st, stream, interimText) {
   foldFinishedReciteSegments(st, stream);
-  const interim = cleanReciteWords(interimText);
+  const interim = cleanReciteWords(interimText, stream.textWords);
   placeReciteRun(st, stream.carry.length && interim.length ? [...stream.carry, ...interim] : interim);
   return st;
 }
@@ -8941,9 +9307,20 @@ function judgeRecitation(st) {
 }
 
 function toggleReciteListening() {
-  if (reciteListening) stopReciteListening();
-  else startReciteListening();
+  if (reciteFinishing) return;
+  if (!reciteListening) { startReciteListening(); return; }
+  // The Quran model is given the moment it needs to place what was said last.
+  const recognition = reciteRecognition;
+  if (recognition && recognition.finish) {
+    reciteFinishing = true;
+    reciteListening = false;
+    updateReciteMic("resuming");
+    recognition.finish().catch(() => {}).then(() => { reciteFinishing = false; stopReciteListening(); });
+    return;
+  }
+  stopReciteListening();
 }
+let reciteFinishing = false;
 
 // The same three states the tasmee' modal has, said the same way and drawn
 // the same way: green while it is hearing you, amber in the gap after a
@@ -9088,7 +9465,7 @@ function checkReciteRecognition() {
   }
   // In the background the browser takes the microphone away by design; the
   // check resumes when the page is back.
-  if (document.hidden) { reciteLastEventAt = Date.now(); return; }
+  if (document.hidden || (reciteRecognition && reciteRecognition.selfSustaining)) { reciteLastEventAt = Date.now(); return; }
   const quiet = Date.now() - reciteLastEventAt;
   if ((reciteWaking && quiet > RECITE_WAKE_TIMEOUT) || quiet > RECITE_SILENT_TIMEOUT) reopenReciteRecognition();
 }
@@ -11249,7 +11626,7 @@ function syncSettingsSummaries() {
   // The select's own label ("30 آية في اليوم") is too long to sit beside the
   // heading, so the summary says the same thing in the space it has.
   const cap = state.reviewDailyCap ? `${state.reviewDailyCap} يوميًا` : "بلا سقف";
-  put("group-drill-value", `${vary} · ${cap}`);
+  put("group-drill-value", `${vary} · ${cap}${state.voiceEngine === "model" ? " · نموذج التلاوة" : ""}`);
 }
 
 function initSettingsPanel() {
@@ -11259,6 +11636,7 @@ function initSettingsPanel() {
   const autoVaryInput = document.getElementById("auto-vary-modes");
   const colorSchemeSelect = document.getElementById("color-scheme-select");
   const numeralsSelect = document.getElementById("numerals-select");
+  const voiceEngineSelect = document.getElementById("voice-engine-select");
 
   // Each one checked before it is touched. A browser can hold a page from
   // one build and a script from the next for a moment after a deploy, and a
@@ -11267,6 +11645,16 @@ function initSettingsPanel() {
   // wird card, no Mushaf card, no browse tab, no routing. A missing control
   // should cost its own setting and nothing else.
   if (numeralsSelect) numeralsSelect.value = numeralsStyle();
+  if (voiceEngineSelect) {
+    const field = document.getElementById("voice-engine-field");
+    if (field) field.classList.toggle("hidden", !quranModelSupported());
+    voiceEngineSelect.value = state.voiceEngine === "model" ? "model" : "browser";
+    // The browser's engine is the only one where there is no other.
+    const browserOption = voiceEngineSelect.querySelector('option[value="browser"]');
+    if (browserOption) browserOption.disabled = !SpeechRecognitionImpl;
+    onQuranModelChange(renderVoiceEngineNote);
+    renderVoiceEngineNote();
+  }
   if (colorSchemeSelect) colorSchemeSelect.value = state.colorScheme || "system";
   if (fontSizeSelect) fontSizeSelect.value = state.fontSize;
   if (reviewCapSelect) reviewCapSelect.value = String(state.reviewDailyCap);
@@ -11311,6 +11699,18 @@ function initSettingsPanel() {
     state.colorScheme = colorSchemeSelect.value;
     saveState();
     applyTheme();
+    syncSettingsSummaries();
+  });
+
+  if (voiceEngineSelect) voiceEngineSelect.addEventListener("change", () => {
+    state.voiceEngine = voiceEngineSelect.value === "model" ? "model" : "browser";
+    saveState();
+    if (state.voiceEngine === "model") {
+      // A failure on an earlier try is not held against a new choice.
+      if (quranModel.state === "failed") quranModel.state = "idle";
+      loadQuranModel().catch(() => {});
+    }
+    renderVoiceEngineNote();
     syncSettingsSummaries();
   });
 
@@ -11785,6 +12185,7 @@ startUp("الخط", applyFont);
 startUp("الخلفية", applyBackground);
 startUp("شكل الأرقام", watchNumerals);
 startUp("الإعدادات", initSettingsPanel);
+startUp("نموذج التلاوة", preloadQuranModel);
 startUp("بطاقة الورد", initWirdCard);
 startUp("بطاقة المصحف", initMushafCard);
 startUp("تبويب التصفح", initBrowseTab);
