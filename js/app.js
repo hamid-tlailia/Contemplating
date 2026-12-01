@@ -4449,16 +4449,18 @@ function openVoiceModal(correctText, onSuccess, { continueOnLowAccuracy = false,
   voiceModalAllowLowAccuracyContinue = continueOnLowAccuracy;
   voiceModalOnSuccess = onSuccess || null;
   voiceModalOnFail = onFail;
+  // A new ayah, a new record of what was heard for it.
+  voiceModalAudit = [];
+  voiceLive = null;
   resetVoiceModal();
+  const live = document.getElementById("voice-live");
+  if (live) live.classList.add("hidden");
   document.getElementById("voice-modal-overlay").classList.remove("modal-closed");
 }
 
 function closeVoiceModal() {
   voiceModalShouldContinue = false; // don't let a pending onend auto-restart after closing
-  if (voiceModalRecognition) {
-    try { voiceModalRecognition.abort(); } catch (e) { /* already stopped */ }
-    voiceModalRecognition = null;
-  }
+  dropVoiceModalRecognition();
   document.getElementById("voice-modal-overlay").classList.add("modal-closed");
   // A wrong answer already given costs the round however this modal is left -
   // by the button under the result or by the ✕ - or closing it would be a way
@@ -4481,12 +4483,11 @@ function resetVoiceModal({ keepVerdict = false } = {}) {
     voiceModalGraceUsed = false;
   }
   voiceModalShouldContinue = false;
-  if (voiceModalRecognition) {
-    try { voiceModalRecognition.abort(); } catch (e) { /* already stopped */ }
-    voiceModalRecognition = null;
-  }
+  dropVoiceModalRecognition();
   setVoiceMicState("idle");
   document.getElementById("voice-status-text").textContent = "اضغط على الميكروفون وابدأ بالتسميع";
+  const heard = document.getElementById("voice-heard");
+  if (heard) { heard.innerHTML = ""; heard.classList.add("hidden"); }
   const wordsArea = document.getElementById("voice-words-area");
   wordsArea.innerHTML = "";
   wordsArea.classList.add("hidden");
@@ -4746,111 +4747,316 @@ function createVoiceRecognitionInstance() {
 }
 
 // A start() call right after a previous session's onend can throw
-// (InvalidStateError) if the OS hasn't fully released the microphone yet -
-// retrying once after a short delay instead of giving up immediately
-// avoids silently ending a recording attempt on an auto-restart.
-function attemptRecognitionStart(recognition, isRetry) {
+// (InvalidStateError) if the OS hasn't fully released the microphone yet.
+// It used to be retried once, 300ms later, and then given up on - and on
+// Android that one retry is often too soon, so a recitation would simply stop
+// being heard after a breath. Now: a few tries, each a little later, and
+// then a new recognizer altogether (onGiveUp). Used by the voice window and
+// by the recite page alike. isCurrent() is asked before every try, so a
+// stop or a close in between cancels whatever was still pending.
+function startRecognitionWithRetry(recognition, isCurrent, onGiveUp, onStarted, attempt = 0) {
+  if (!isCurrent()) return;
   try {
     recognition.start();
-    voiceModalRecognition = recognition;
+    if (onStarted) onStarted();
   } catch (e) {
-    if (isRetry) {
-      voiceModalShouldContinue = false;
-      setVoiceMicState("idle");
-      document.getElementById("voice-status-text").textContent = "تعذّر بدء الاستماع.";
-      return;
+    if (attempt < 3) {
+      setTimeout(() => startRecognitionWithRetry(recognition, isCurrent, onGiveUp, onStarted, attempt + 1), 250 * (attempt + 1));
+    } else {
+      onGiveUp();
     }
-    setTimeout(() => {
-      if (voiceModalShouldContinue) attemptRecognitionStart(recognition, true);
-    }, 300);
   }
+}
+
+// How many new recognizers in a row may fail to start before it is said
+// plainly that listening could not start - rather than trying forever.
+const RECOGNIZER_REOPEN_LIMIT = 3;
+
+// ---------- The voice window: listening ----------
+//
+// The window keeps the recognizer it is using in voiceModalRecognition from
+// the moment it is made - not from the moment start() succeeds, which is what
+// let a second tap during a failed start open a second recognizer beside the
+// first. Every handler checks it is still the current one before acting, so
+// one that has been replaced or let go of cannot reach back into the window.
+let voiceModalWatchdog = null;
+let voiceModalLastEventAt = 0;
+let voiceModalWaking = false;
+let voiceModalReopens = 0;
+// What the engine actually heard, attempt by attempt, kept for as long as the
+// window is open on this ayah: re-recording and correcting the chips by hand
+// both change what is graded, and neither may quietly erase what was heard.
+let voiceModalAudit = [];
+// The live tracking of the recording in progress - see startVoiceLive.
+let voiceLive = null;
+// Each final result's own confidence, by result index, for this session.
+let voiceModalSessionConfidence = [];
+
+function dropVoiceModalRecognition() {
+  clearInterval(voiceModalWatchdog);
+  voiceModalWatchdog = null;
+  const recognition = voiceModalRecognition;
+  voiceModalRecognition = null;
+  if (!recognition) return;
+  recognition.onresult = recognition.onaudiostart = recognition.onaudioend = null;
+  recognition.onerror = recognition.onend = null;
+  try { recognition.abort(); } catch (e) { /* already stopped */ }
+}
+
+// A session that has ended - by a pause, or because its recognizer is being
+// replaced - is folded into the text kept across sessions.
+function foldVoiceModalSession() {
+  // This was previously a raw concatenation of the old base text with
+  // this session's segments - which meant a restart that re-transcribed
+  // audio already folded into the base text (a real, if inconsistent,
+  // Android quirk, and not always word-for-word identical) just kept
+  // appending a near-duplicate phrase again on every pause. mergeSessionText
+  // trims a clean re-heard overlap or drops the whole session when it's a
+  // fuzzy re-hear with no clean boundary, fixing this at the fold point.
+  const sessionMerged = mergeVoiceSegments(voiceModalFinalSegments.filter(Boolean));
+  voiceModalBaseText = mergeSessionText(voiceModalBaseText, sessionMerged, voiceModalCorrectText) + " ";
+  voiceModalFinalSegments = [];
+  voiceModalSessionConfidence = [];
+  if (voiceLive) newAlignSession(voiceLive.stream);
 }
 
 function startVoiceModalRecording() {
   resetVoiceModal({ keepVerdict: true });
-  const recognition = createVoiceRecognitionInstance();
   voiceModalShouldContinue = true;
   voiceModalBaseText = "";
   voiceModalFinalSegments = [];
+  voiceModalSessionConfidence = [];
   voiceModalLiveTranscript = "";
-  const statusText = document.getElementById("voice-status-text");
+  voiceModalReopens = 0;
   setVoiceMicState("resuming");
-  statusText.textContent = "اقرأ الآية، ثم اضغط الميكروفون مجددًا لإنهاء التسجيل";
+  document.getElementById("voice-status-text").textContent = "اقرأ الآية، ثم اضغط الميكروفون مجددًا لإنهاء التسجيل";
+  startVoiceLive();
+  openVoiceModalRecognition();
+  voiceModalWatchdog = setInterval(checkVoiceModalRecognition, 1000);
+}
+
+function openVoiceModalRecognition() {
+  // The watchdog belongs to the recording, not to one recognizer.
+  const watchdog = voiceModalWatchdog;
+  voiceModalWatchdog = null;
+  dropVoiceModalRecognition();
+  voiceModalWatchdog = watchdog;
+  const recognition = createVoiceRecognitionInstance();
+  voiceModalRecognition = recognition;
+  voiceModalWaking = true;
+  voiceModalLastEventAt = Date.now();
+  const statusText = document.getElementById("voice-status-text");
+  const mine = (fn) => (e) => {
+    if (voiceModalRecognition !== recognition) return;
+    voiceModalLastEventAt = Date.now();
+    fn(e);
+  };
 
   // onstart says the service accepted the request; onaudiostart says the
   // microphone is actually capturing. It is the second one the reciter needs.
-  recognition.onaudiostart = () => {
+  recognition.onaudiostart = mine(() => {
+    voiceModalWaking = false;
+    voiceModalReopens = 0;
     setVoiceMicState("listening");
     playListeningCue();
-  };
-  recognition.onaudioend = () => {
-    if (voiceModalShouldContinue) setVoiceMicState("resuming");
-  };
+  });
+  recognition.onaudioend = mine(() => {
+    if (!voiceModalShouldContinue) return;
+    voiceModalWaking = true;
+    setVoiceMicState("resuming");
+  });
 
-  recognition.onresult = (e) => {
+  recognition.onresult = mine((e) => {
     let interim = "";
     for (let i = 0; i < e.results.length; i++) {
       const result = e.results[i];
       const transcript = (result[0] && result[0].transcript) || "";
-      if (result.isFinal) voiceModalFinalSegments[i] = transcript;
-      else if (i >= e.resultIndex) interim += transcript;
+      if (result.isFinal) {
+        voiceModalFinalSegments[i] = transcript;
+        voiceModalSessionConfidence[i] = result[0] ? result[0].confidence : undefined;
+        if (voiceLive) voiceLive.stream.finals[i] = transcript;
+      } else if (i >= e.resultIndex) interim += transcript;
     }
     const merged = mergeVoiceSegments([...voiceModalFinalSegments.filter(Boolean), interim]);
     // dedupeRepeatedPasses last: the engine can hand back a single segment
     // that already repeats itself, which segment-level merging can't see.
     voiceModalLiveTranscript = dedupeRepeatedPasses(mergeSessionText(voiceModalBaseText, merged, voiceModalCorrectText), voiceModalCorrectText);
     statusText.textContent = voiceModalLiveTranscript || "اقرأ الآية…";
-  };
-  recognition.onerror = (e) => {
+    feedVoiceLive(interim);
+  });
+  recognition.onerror = mine((e) => {
     if (e.error === "aborted") return; // our own stop()/close() triggers this - not a real error
     if (VOICE_FATAL_ERRORS.has(e.error)) {
+      // Let go of it entirely: the mic button decides start or stop by
+      // whether there is a recognizer, and one left behind here made the
+      // next tap "stop" a recording that had already ended.
       voiceModalShouldContinue = false;
+      dropVoiceModalRecognition();
       setVoiceMicState("idle");
       statusText.textContent = `تعذّر الاستماع (${e.error}). تأكد من السماح بالوصول للميكروفون وحاول مجددًا.`;
     }
     // other errors (e.g. "no-speech" during a pause) are left to onend below
-  };
-  recognition.onend = () => {
-    // Reached only on a NATURAL end (a pause) - stopVoiceModalRecording
-    // nulls this handler out before its own abort(), so a manual stop
-    // never lands here. Fold this session's segments into the persistent
-    // base text and keep listening on the same instance.
+  });
+  recognition.onend = mine(() => {
+    // Reached only on a NATURAL end (a pause) - stopping and closing let go
+    // of the recognizer first, so they never land here. Fold this session
+    // into the base text and keep listening on the same instance.
     if (!voiceModalShouldContinue) return;
-    // This was previously a raw concatenation of the old base text with
-    // this session's segments - which meant a restart that re-transcribed
-    // audio already folded into the base text (a real, if inconsistent,
-    // Android quirk, and not always word-for-word identical) just kept
-    // appending a near-duplicate phrase again on every pause. mergeSessionText
-    // trims a clean re-heard overlap or drops the whole session when it's a
-    // fuzzy re-hear with no clean boundary, fixing this at the fold point.
+    voiceModalWaking = true;
     setVoiceMicState("resuming");
-    const sessionMerged = mergeVoiceSegments(voiceModalFinalSegments.filter(Boolean));
-    voiceModalBaseText = mergeSessionText(voiceModalBaseText, sessionMerged, voiceModalCorrectText) + " ";
-    voiceModalFinalSegments = [];
-    attemptRecognitionStart(recognition);
-  };
-  attemptRecognitionStart(recognition);
+    foldVoiceModalSession();
+    startVoiceModalRecognition(recognition);
+  });
+  startVoiceModalRecognition(recognition);
+}
+
+function startVoiceModalRecognition(recognition) {
+  startRecognitionWithRetry(
+    recognition,
+    () => voiceModalShouldContinue && voiceModalRecognition === recognition,
+    () => reopenVoiceModalRecognition(),
+    () => { voiceModalLastEventAt = Date.now(); }
+  );
+}
+
+// A new recognizer in place of one that will not start or has gone quiet -
+// up to a limit, after which it is said that listening could not start.
+function reopenVoiceModalRecognition() {
+  if (!voiceModalShouldContinue) return;
+  if (++voiceModalReopens > RECOGNIZER_REOPEN_LIMIT) {
+    voiceModalShouldContinue = false;
+    dropVoiceModalRecognition();
+    setVoiceMicState("idle");
+    document.getElementById("voice-status-text").textContent = "تعذّر بدء الاستماع. اضغط الميكروفون للمحاولة مجددًا.";
+    return;
+  }
+  foldVoiceModalSession();
+  openVoiceModalRecognition();
+}
+
+// The cases with no error to catch: an engine that went quiet without ending,
+// a start() that was accepted and never opened the microphone. Amber for too
+// long, or nothing at all from the engine for too long, and it is replaced -
+// with what it had heard folded in first, so nothing said is lost.
+function checkVoiceModalRecognition() {
+  if (!voiceModalShouldContinue) {
+    clearInterval(voiceModalWatchdog);
+    voiceModalWatchdog = null;
+    return;
+  }
+  // In the background the browser takes the microphone away by design.
+  if (document.hidden) { voiceModalLastEventAt = Date.now(); return; }
+  const quiet = Date.now() - voiceModalLastEventAt;
+  if ((voiceModalWaking && quiet > RECITE_WAKE_TIMEOUT) || quiet > RECITE_SILENT_TIMEOUT) reopenVoiceModalRecognition();
 }
 
 function stopVoiceModalRecording() {
   voiceModalShouldContinue = false;
-  const recognition = voiceModalRecognition;
-  voiceModalRecognition = null;
+  dropVoiceModalRecognition();
   setVoiceMicState("idle");
-  if (recognition) {
-    recognition.onend = null;
-    try { recognition.abort(); } catch (e) { /* already stopped */ }
-  }
+  // The same text as before - the live tracking only ever guided; what is
+  // graded is still the merged transcript, through diffRecitation.
   const transcript = mergeMaddSplits(mergeDetachedConjunctions(voiceModalLiveTranscript.trim()));
+  if (voiceLive) voiceLive.stopped = true;
+  paintVoiceLive();
   if (!transcript) {
     document.getElementById("voice-status-text").textContent = "لم يُسمع شيء، حاول مرة أخرى.";
     return;
   }
+  voiceModalAudit.push({
+    raw: voiceModalLiveTranscript.trim(),
+    heard: transcript,
+    lowConfidence: !!(voiceLive && voiceLive.lowConfidence),
+    edited: null,
+    accuracy: null,
+  });
   showVoiceModalWords(transcript);
+}
+
+// ---------- The voice window: live tracking ----------
+//
+// The same alignment the recite page follows the Mushaf with, pointed at this
+// one ayah (or at what is left of it). Each word the reciter says is written
+// as it lands; a word stepped over is marked; speech that lands nowhere is
+// counted. And nothing ahead of the reciter is shown - not the word, not its
+// length: every word not yet said is the same blank, and its text is not even
+// in the page until it has been said.
+//
+// It guides; it does not grade. The verdict is still the one the window has
+// always given - the transcript, corrected by hand if need be, through
+// diffRecitation - so nothing about passing or failing a round depends on
+// what an interim guess looked like for a moment.
+// A final result the engine itself is unsure of - Chrome reports 0 when it
+// has no figure at all, so only a real, low one counts.
+const VOICE_LOW_CONFIDENCE = 0.5;
+
+function startVoiceLive() {
+  const words = quranWords(voiceModalCorrectText);
+  voiceLive = {
+    flat: words.map((w, wi) => ({ w, ai: 0, wi })),
+    ayahStart: [0],
+    pointer: 0,
+    stumbles: new Set(),
+    stream: newAlignStream({ countExtras: true }),
+    lowConfidence: false,
+    stopped: false,
+    slots: [],
+  };
+  const box = document.getElementById("voice-live-words");
+  const live = document.getElementById("voice-live");
+  if (!box || !live) return;
+  box.innerHTML = "";
+  voiceLive.slots = words.map(() => {
+    const el = document.createElement("span");
+    el.className = "vl-word vl-waiting";
+    box.appendChild(el);
+    return el;
+  });
+  live.classList.remove("hidden");
+  paintVoiceLive();
+}
+
+function feedVoiceLive(interim) {
+  if (!voiceLive) return;
+  const st = newAlignState(voiceLive.flat, voiceLive.ayahStart, voiceLive.pointer, voiceLive.stumbles);
+  alignLiveResult(st, voiceLive.stream, interim);
+  voiceLive.pointer = st.pointer;
+  if (voiceModalSessionConfidence.some((c) => typeof c === "number" && c > 0 && c < VOICE_LOW_CONFIDENCE)) voiceLive.lowConfidence = true;
+  paintVoiceLive();
+}
+
+function paintVoiceLive() {
+  const v = voiceLive;
+  if (!v) return;
+  const total = v.flat.length;
+  v.slots.forEach((el, k) => {
+    const state = k < v.pointer ? (v.stumbles.has(k) ? "missed" : "said") : k === v.pointer && !v.stopped ? "next" : "waiting";
+    if (el.dataset.state === state) return;
+    el.dataset.state = state;
+    el.className = `vl-word vl-${state}`;
+    // Written only once it has been said. A word passed over keeps its
+    // blank: the reciter never reached it, so it is not his to see yet.
+    el.textContent = state === "said" ? v.flat[k].w : "";
+  });
+  const said = v.pointer - v.stumbles.size;
+  const count = document.getElementById("voice-live-count");
+  if (!count) return;
+  const parts = [`<span class="vl-done">${said} / ${total} كلمة</span>`];
+  if (v.stumbles.size) parts.push(`<span class="vl-c-missed">تجاوزتَ ${v.stumbles.size}</span>`);
+  if (v.stream.extras) parts.push(`<span class="vl-c-extra">كلامٌ لم يطابق ${v.stream.extras}</span>`);
+  count.innerHTML = parts.join(" · ");
+  const note = document.getElementById("voice-live-note");
+  if (note) {
+    note.textContent = v.lowConfidence
+      ? "بعضُ ما سُمع غيرُ واضحٍ للمحرّك — راجِع الكلمات قبل «تحقق»."
+      : "متابعةٌ مباشرة للإرشاد — الحكم بعد «تحقق».";
+    note.classList.toggle("vl-uncertain", v.lowConfidence);
+  }
 }
 
 function showVoiceModalWords(transcript) {
   document.getElementById("voice-status-text").textContent = "عدّل أي كلمة تظنّ أنها لم تُسمع بشكل صحيح، ثم اضغط تحقق:";
+  renderVoiceHeard();
   const wordsArea = document.getElementById("voice-words-area");
   wordsArea.innerHTML = transcript
     .split(/\s+/)
@@ -4861,11 +5067,32 @@ function showVoiceModalWords(transcript) {
   document.getElementById("voice-modal-actions").classList.remove("hidden");
 }
 
+// What the engine heard, as it heard it - above the chips, read-only, so a
+// correction made by hand is a correction of something still visible. The
+// attempts before this one on the same ayah are kept too, folded away.
+function renderVoiceHeard() {
+  const box = document.getElementById("voice-heard");
+  if (!box) return;
+  const current = voiceModalAudit[voiceModalAudit.length - 1];
+  if (!current) { box.innerHTML = ""; box.classList.add("hidden"); return; }
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const earlier = voiceModalAudit.slice(0, -1);
+  box.innerHTML = `<span class="vh-label">ما سمعه المحرّك:</span> <span class="vh-text">${esc(current.raw || current.heard)}</span>${
+    current.edited != null && current.edited !== current.heard ? `<span class="vh-edited">وصُحِّح إلى: ${esc(current.edited)}</span>` : ""
+  }${earlier.length ? `<details class="vh-earlier"><summary>المحاولات السابقة (${earlier.length})</summary>${
+    earlier.map((a, i) => `<p>${i + 1}. ${esc(a.raw || a.heard)}${a.edited != null && a.edited !== a.heard ? ` ← ${esc(a.edited)}` : ""}${a.accuracy != null ? ` · ${a.accuracy}%` : ""}</p>`).join("")
+  }</details>` : ""}`;
+  box.classList.remove("hidden");
+}
+
 function verifyVoiceModal() {
   const chips = [...document.getElementById("voice-words-area").querySelectorAll(".voice-word-chip")];
   const editedTranscript = chips.map((c) => c.textContent.trim()).filter(Boolean).join(" ");
   const diff = diffRecitation(voiceModalCorrectText, editedTranscript);
   const { result, accuracy } = diff;
+  // Recorded beside what was heard, never over it.
+  const attempt = voiceModalAudit[voiceModalAudit.length - 1];
+  if (attempt) { attempt.edited = editedTranscript; attempt.accuracy = accuracy; renderVoiceHeard(); }
   const html = result
     .map((r) => `<span class="vr-word ${r.extra ? "extra" : r.ok ? "ok" : "bad"}">${r.word}</span>`)
     .join(" ");
@@ -4944,7 +5171,7 @@ function verifyVoiceModal() {
 // (recognition.stop() finalizes whatever was captured and fires onend) -
 // needed now that continuous recognition won't stop on its own.
 on("btn-voice-mic", "click", () => {
-  if (voiceModalRecognition) stopVoiceModalRecording();
+  if (voiceModalShouldContinue) stopVoiceModalRecording();
   else startVoiceModalRecording();
 });
 on("btn-voice-retry", "click", startVoiceModalRecording);
@@ -8481,7 +8708,7 @@ function placeReciteRun(st, words) {
       i += used;
       placedTo = i;
     } else {
-      st.unplaced = (st.unplaced || 0) + 1;
+      st.unplaced.push(words[i]);
       if (!stray) strayFrom = i;
       stray++;
       if (stray > (st.strayRun || 0)) {
@@ -8528,11 +8755,16 @@ function cleanReciteWords(text) {
 //             confirmed passes that word on to what comes next: the engine
 //             ends a segment wherever the reciter breathed, and the word that
 //             confirms it is the first of the next breath
-//   extras  - words of FINAL segments that went nowhere on the text. Only
-//             final ones: an interim guess that goes nowhere is revised a
-//             moment later, and counting it would make the count flicker.
-function newAlignStream() {
-  return { finals: [], words: [], done: 0, carry: [], extras: 0 };
+//   extras  - counted only where asked for (countExtras): words of FINAL
+//             segments that are not words of the text at all - «يعني», a
+//             word said in place of the ayah's. Only final ones: an interim
+//             guess is revised a moment later, and counting it would make
+//             the count flicker. And not every word left unplaced: the
+//             engine re-sends whole breaths, and a word of the text arriving
+//             again cannot be told from the reciter saying it out of place
+//             until the end, where diffRecitation tells them apart.
+function newAlignStream({ countExtras = false } = {}) {
+  return { finals: [], words: [], done: 0, carry: [], extras: 0, countExtras };
 }
 
 // A new recognizer session numbers its results from nothing again. What the
@@ -8551,7 +8783,7 @@ function newAlignState(flat, ayahStart, pointer, stumbles) {
   return {
     flat, ayahStart, pointer, stumbles, startedAt: pointer,
     skipped: 0, skippedFrom: null, placed: 0, blockedAt: null,
-    strayRun: 0, strayAt: -1, strayWords: null, unplaced: 0,
+    strayRun: 0, strayAt: -1, strayWords: null, unplaced: [],
   };
 }
 
@@ -8569,10 +8801,13 @@ function foldFinishedReciteSegments(st, stream) {
       if (joined.length === 1) { stream.words[stream.words.length - 1] = joined[0]; add.shift(); }
     }
     if (add.length) {
-      const before = st.unplaced;
+      const before = st.unplaced.length;
       placeReciteRun(st, carried ? [...stream.carry, ...add] : add);
-      // What is carried on is not extra yet - it may still be confirmed.
-      stream.extras += Math.max(0, st.unplaced - before - st.tail.length);
+      if (stream.countExtras) {
+        // What is carried on is not extra yet - it may still be confirmed.
+        const fresh = st.unplaced.slice(before, st.unplaced.length - st.tail.length);
+        stream.extras += fresh.filter((w) => !st.flat.some((f) => answerMatchesQuranWord(f.w, w, HEARD))).length;
+      }
       stream.carry = st.tail.length <= 2 ? st.tail : [];
       for (const w of add) stream.words.push(w);
     }
@@ -8733,6 +8968,7 @@ function updateReciteMic(mode) {
 
 function startReciteListening() {
   reciteListening = true;
+  reciteReopens = 0;
   setReciteStatus("جارٍ فتح الميكروفون…");
   openReciteRecognition();
   clearInterval(reciteWatchdog);
@@ -8789,6 +9025,7 @@ function openReciteRecognition() {
   });
   recognition.onaudiostart = mine(() => {
     reciteWaking = false;
+    reciteReopens = 0;
     updateReciteMic();
     setReciteStatus("أخضر — يستمع الآن. اقرأ على مهلك.");
     playListeningCue();
@@ -8816,20 +9053,31 @@ function openReciteRecognition() {
     newAlignSession(reciteStream);
     reciteWaking = true;
     updateReciteMic();
-    startReciteRecognition(recognition, 0);
+    startReciteRecognition(recognition);
   });
-  startReciteRecognition(recognition, 0);
+  startReciteRecognition(recognition);
 }
 
-function startReciteRecognition(recognition, attempt) {
-  if (!reciteListening || reciteRecognition !== recognition) return;
-  try {
-    recognition.start();
-    reciteLastEventAt = Date.now();
-  } catch (e) {
-    if (attempt < 3) setTimeout(() => startReciteRecognition(recognition, attempt + 1), 250 * (attempt + 1));
-    else openReciteRecognition();
+function startReciteRecognition(recognition) {
+  startRecognitionWithRetry(
+    recognition,
+    () => reciteListening && reciteRecognition === recognition,
+    () => reopenReciteRecognition(),
+    () => { reciteLastEventAt = Date.now(); }
+  );
+}
+
+// A new recognizer in place of one that will not start or has gone quiet -
+// up to a limit, after which it is said that listening could not start.
+let reciteReopens = 0;
+function reopenReciteRecognition() {
+  if (!reciteListening) return;
+  if (++reciteReopens > RECOGNIZER_REOPEN_LIMIT) {
+    stopReciteListening();
+    setReciteStatus("تعذّر بدء الاستماع. اضغط الميكروفون للمحاولة مجددًا.");
+    return;
   }
+  openReciteRecognition();
 }
 
 function checkReciteRecognition() {
@@ -8842,7 +9090,7 @@ function checkReciteRecognition() {
   // check resumes when the page is back.
   if (document.hidden) { reciteLastEventAt = Date.now(); return; }
   const quiet = Date.now() - reciteLastEventAt;
-  if ((reciteWaking && quiet > RECITE_WAKE_TIMEOUT) || quiet > RECITE_SILENT_TIMEOUT) openReciteRecognition();
+  if ((reciteWaking && quiet > RECITE_WAKE_TIMEOUT) || quiet > RECITE_SILENT_TIMEOUT) reopenReciteRecognition();
 }
 
 // Lets go of the recognizer without letting it call back into the page.
