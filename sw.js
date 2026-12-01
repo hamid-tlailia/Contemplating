@@ -27,9 +27,10 @@ const FONT_CACHE = `tadabbur-fonts-${VERSION}`;
 const AUDIO_CACHE = `tadabbur-audio-${VERSION}`;
 // The Quran model's runtime (onnxruntime-web, a versioned URL that never
 // changes). The model itself is kept by its worker in a cache of its own,
-// "tadabbur-quran-model-v1", so neither is lost when VERSION moves on.
+// "tadabbur-quran-model-v1", so neither is lost when VERSION moves on - and
+// the harakat check's model likewise, in "tadabbur-tajweed-model-v1".
 const MODEL_CACHE = "tadabbur-model-runtime-v1";
-const KEEP = [SHELL_CACHE, DATA_CACHE, FONT_CACHE, AUDIO_CACHE, MODEL_CACHE, "tadabbur-quran-model-v1"];
+const KEEP = [SHELL_CACHE, DATA_CACHE, FONT_CACHE, AUDIO_CACHE, MODEL_CACHE, "tadabbur-quran-model-v1", "tadabbur-tajweed-model-v1"];
 
 const SHELL = [
   "./",

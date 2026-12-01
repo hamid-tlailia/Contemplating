@@ -4450,6 +4450,11 @@ let voiceModalFailedDetail = null;
 // chips stay editable and تحقق stays on offer. Two words off is a real gap,
 // and so is a second failed attempt - both end the round.
 let voiceModalGraceUsed = false;
+// Which ayah the window is reciting, and from which of its words - for the
+// harakat check, which needs to know what a correct recitation sounds like.
+let voiceModalRef = null;
+// The harakat check of the last recording, while it runs and once it has.
+let voiceModalHarakat = null;
 
 // onSuccess (optional): called after a high-accuracy verification, so the
 // caller can advance its own flow (next learning round/ayah, or reveal the
@@ -4463,9 +4468,11 @@ let voiceModalGraceUsed = false;
 // Pressing تحقق is a submitted answer there, so a failed one ends the attempt
 // the way a wrong option or a mistyped word does, instead of leaving the
 // person free to re-record until it passes.
-function openVoiceModal(correctText, onSuccess, { continueOnLowAccuracy = false, onFail = null } = {}) {
+function openVoiceModal(correctText, onSuccess, { continueOnLowAccuracy = false, onFail = null, ref = null } = {}) {
   if (!voiceSupported()) return;
   voiceModalCorrectText = correctText;
+  voiceModalRef = ref && ref.surah && ref.ayah ? { surah: +ref.surah, ayah: +ref.ayah, from: ref.from || 0 } : null;
+  voiceModalHarakat = null;
   voiceModalAllowLowAccuracyContinue = continueOnLowAccuracy;
   voiceModalOnSuccess = onSuccess || null;
   voiceModalOnFail = onFail;
@@ -4930,6 +4937,132 @@ async function quranModelDecodeLong(x, expected) {
   return { text: words.join(" "), raw: raws.filter(Boolean).join(" "), regions, confidence: n ? sure / n : 0, pieces: cuts.length - 1 };
 }
 
+// ---------- The harakat check (تجريبي) ----------
+//
+// After a recitation the words of which were all right, a second model
+// listens to the same recording for its short vowels: where a fatha was said
+// for a damma, a kasra for a fatha (js/tajweed-worker.js). It says so under
+// the result and changes nothing about it - the grade is the words', as it
+// has always been. The vowel at a stop is not judged (stopping drops it), nor
+// is anything in an ayah whose phonetic reference is missing.
+const harakatModel = { worker: null, state: "idle", loading: null, progress: 0, listeners: new Set(), chain: Promise.resolve(), nextId: 1, waiting: new Map() };
+function onHarakatModelChange(fn) { harakatModel.listeners.add(fn); return () => harakatModel.listeners.delete(fn); }
+function harakatModelNotify() { harakatModel.listeners.forEach((fn) => { try { fn(harakatModel); } catch (e) { /* its own problem */ } }); }
+function harakatChosen() {
+  return !!state.harakatCheck && state.voiceEngine === "model" && quranModelSupported() && harakatModel.state !== "failed";
+}
+function loadHarakatModel() {
+  if (harakatModel.state === "ready") return Promise.resolve();
+  if (harakatModel.loading) return harakatModel.loading;
+  harakatModel.state = "loading";
+  harakatModel.progress = 0;
+  harakatModelNotify();
+  harakatModel.loading = new Promise((resolve, reject) => {
+    let worker;
+    try { worker = new Worker("/js/tajweed-worker.js"); } catch (e) { reject(e); return; }
+    harakatModel.worker = worker;
+    worker.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "progress") { harakatModel.progress = m.total ? m.loaded / m.total : 0; harakatModelNotify(); }
+      else if (m.type === "ready") { harakatModel.state = "ready"; harakatModelNotify(); resolve(); }
+      else if (m.type === "result" || m.type === "error") {
+        const w = harakatModel.waiting.get(m.id);
+        if (w) { harakatModel.waiting.delete(m.id); m.type === "error" ? w.reject(new Error(m.message)) : w.resolve(m); }
+        else if (m.type === "error" && harakatModel.state === "loading") reject(new Error(m.message));
+      }
+    };
+    worker.onerror = (e) => reject(new Error(e.message || "worker"));
+    worker.postMessage({ type: "load" });
+  }).catch((err) => {
+    harakatModel.state = "failed";
+    harakatModel.loading = null;
+    if (harakatModel.worker) { try { harakatModel.worker.terminate(); } catch (e) { /* gone */ } }
+    harakatModel.worker = null;
+    harakatModelNotify();
+    throw err;
+  });
+  return harakatModel.loading;
+}
+function harakatCall(msg, transfer) {
+  const run = harakatModel.chain.then(() => new Promise((resolve, reject) => {
+    const id = harakatModel.nextId++;
+    harakatModel.waiting.set(id, { resolve, reject });
+    harakatModel.worker.postMessage({ ...msg, id }, transfer || []);
+  }));
+  harakatModel.chain = run.catch(() => {});
+  return run;
+}
+function renderHarakatField() {
+  const field = document.getElementById("harakat-field");
+  const note = document.getElementById("harakat-note");
+  if (field) field.classList.toggle("hidden", !(quranModelSupported() && state.voiceEngine === "model"));
+  if (!note) return;
+  const s = harakatModel.state;
+  note.textContent = !state.harakatCheck
+    ? "بعد تسميعٍ كلماته صحيحة: أين قرأتَ فتحةً بدل ضمّة أو كسرة، وما أشبه. لا يغيّر الدرجة."
+    : s === "ready" ? "✓ جاهز — يعمل على هاتفك بعد كلّ تسميعٍ كلماته صحيحة. لا يغيّر الدرجة."
+    : s === "loading" ? `يُنزَّل… ${Math.round(harakatModel.progress * 100)}٪ (نحو ٢٣ ميغابايت، مرّةً واحدة)`
+    : s === "failed" ? "تعذّر تنزيله الآن. أعد تفعيله للمحاولة."
+    : "يُنزَّل مرّةً واحدة (نحو ٢٣ ميغابايت) عند أوّل تسميع.";
+}
+function preloadHarakatModel() {
+  if (!harakatChosen()) return;
+  const go = () => loadHarakatModel().catch(() => {});
+  if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 8000 }); else setTimeout(go, 5000);
+}
+
+// What a correct recitation of each ayah sounds like (tools/phonetic/build.py).
+const phoneticBySurah = new Map();
+function loadPhonetic(surah) {
+  if (!phoneticBySurah.has(surah)) {
+    const p = fetch(`/data/phonetic/${String(surah).padStart(3, "0")}.json`).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); });
+    p.catch(() => phoneticBySurah.delete(surah));
+    phoneticBySurah.set(surah, p);
+  }
+  return phoneticBySurah.get(surah);
+}
+
+// The vowels of a recording of ayah `ref.ayah` of `ref.surah` from its word
+// `ref.from` to the end: [{ word, want, heard, letter, llr }], word counted
+// from ref.from. null when it cannot be judged here.
+async function checkHarakat(samples, ref) {
+  if (!ref || !samples || samples.length < QM_RATE) return null;
+  await loadHarakatModel();
+  const data = await loadPhonetic(ref.surah);
+  const entry = data && data.a && data.a[String(ref.ayah)];
+  if (!entry) return null;
+  let [script, flat] = entry;
+  const from = ref.from || 0;
+  let spans = [];
+  for (let i = from; i < flat.length / 2; i++) spans.push([flat[2 * i], flat[2 * i + 1]]);
+  // A first ayah's basmala, as the app writes it, has no script of its own
+  // here: it is al-Fatiha's first ayah, said and stopped on.
+  let lead = 0;
+  while (lead < spans.length && spans[lead][0] < 0) lead++;
+  if (lead === 4 && from === 0 && ref.surah !== 1) {
+    const f = await loadPhonetic(1);
+    const [bs, bf] = f.a["1"];
+    const shift = bs.length;
+    spans = [[bf[0], bf[1]], [bf[2], bf[3]], [bf[4], bf[5]], [bf[6], bf[7]], ...spans.slice(4).map(([s, e]) => (s < 0 ? [s, e] : [s + shift, e + shift]))];
+    script = bs + script;
+  } else if (lead) return null;
+  const lo = Math.min(...spans.filter(([s]) => s >= 0).map(([s]) => s));
+  const hi = Math.max(...spans.map(([, e]) => e));
+  const sub = script.slice(lo, hi);
+  const words = spans.map(([s, e]) => (s < 0 ? [-1, -1] : [s - lo, e - lo]));
+  // Begun mid-ayah, the first word may begin with a hamza the text runs
+  // through (a hamzat al-wasl, voiced to start on): it is not judged.
+  const judge = words.map((_, i) => i).filter((i) => !(from > 0 && i === 0));
+  const ends = [words.length - 1];
+  if (lead === 4 && from === 0 && ref.surah !== 1) ends.push(3);
+  const copy = samples.slice();
+  const basmala = lead === 4 && from === 0 && ref.surah !== 1;
+  const r = await harakatCall({ type: "check", samples: copy, cuts: quranModelPieces(copy), script: sub, words, ends, judge, optional: basmala ? 4 : 0 }, [copy.buffer]);
+  // The letter a vowel sits on: the last letter before it in the script.
+  const letterOf = (ctx) => { for (let i = ctx.length - 2; i >= 0; i--) if (/[ء-ي]/.test(ctx[i])) return ctx[i]; return ""; };
+  return { flags: (r.flags || []).map((f) => ({ ...f, letter: letterOf(f.ctx || "") })), judged: r.judged, fit: r.fit, skipped: r.skipped || null };
+}
+
 // The model hears a stretch of audio at once rather than word by word. Two
 // uses, two ways of hearing:
 //
@@ -5110,6 +5243,8 @@ class QuranModelRecognition {
       if (this._decoding) await this._decoding;
       if (this._speech >= QM_MIN_SPEECH) {
         const from = full ? 0 : Math.max(this._winStart, this._heard - QM_WINDOW);
+        // Kept for a second listening (the harakat check), never sent anywhere.
+        if (full) this.lastSamples = this._since(0);
         const r = full ? await quranModelDecodeLong(this._since(from), this._expected())
           : await quranModelDecode(this._since(from), this._expected());
         this.lastRaw = r.raw || r.text || "";
@@ -5377,6 +5512,12 @@ async function stopVoiceModalRecording() {
     document.getElementById("voice-status-text").textContent = "لحظة… يُكمل ما سمعه.";
     try { await recognition.finish({ full: true }); } catch (e) { /* what arrived stands */ }
     voiceModalFinishing = false;
+    // Its vowels, heard while the person reads the words over: shown with
+    // the result if every word turns out right.
+    voiceModalHarakat = null;
+    if (harakatChosen() && voiceModalRef && recognition.lastSamples) {
+      voiceModalHarakat = checkHarakat(recognition.lastSamples, voiceModalRef).catch(() => null);
+    }
   }
   dropVoiceModalRecognition();
   setVoiceMicState("idle");
@@ -5537,6 +5678,8 @@ function verifyVoiceModal() {
   const noteHTML = notes.length ? `<p class="vr-note">${notes.join(" · ")}</p>` : "";
   scoreArea.innerHTML = `<p class="vr-text">${html}</p><p class="vr-score">دقة التسميع: ${accuracy}%</p>${noteHTML}`;
   scoreArea.classList.remove("hidden");
+  // Every word right: what the harakat check heard, beside the result.
+  const harakat = voiceModalHarakat && !missed && !diff.extras ? showVoiceHarakat(scoreArea, voiceModalHarakat) : null;
   if (recitationPassed(diff)) {
     // A pass wipes any pending failure from the corrected attempt before it,
     // or closing the modal on the way out would fail the round it just won.
@@ -5546,7 +5689,20 @@ function verifyVoiceModal() {
     showToast(randomEncouragement());
     if (voiceModalOnSuccess) {
       const cb = voiceModalOnSuccess;
-      setTimeout(() => { closeVoiceModal(); cb(accuracy); }, 900); // brief pause so the score is visible before advancing
+      const advance = () => { closeVoiceModal(); cb(accuracy); };
+      if (!harakat) setTimeout(advance, 900); // brief pause so the score is visible before advancing
+      else {
+        // A vowel to read over keeps the window open until the person
+        // has read it; none, and it moves on as before.
+        harakat.then((flags) => {
+          if (!flags || !flags.length) { setTimeout(advance, 900); return; }
+          const go = document.createElement("button");
+          go.className = "btn primary";
+          go.textContent = "تابع";
+          go.addEventListener("click", advance);
+          scoreArea.appendChild(go);
+        });
+      }
     }
   } else {
     playErrorSound();
@@ -5596,6 +5752,32 @@ function verifyVoiceModal() {
       }
     }
   }
+}
+
+// Writes what the harakat check heard under the result: the vowels said for
+// others, word by word, or that none was. Resolves to the flags (null when
+// the recording could not be judged), once it has written them.
+const VOWEL_NAME = { "َ": "فتحة", "ُ": "ضمّة", "ِ": "كسرة" };
+function showVoiceHarakat(scoreArea, pending) {
+  const box = document.createElement("div");
+  box.className = "vr-harakat";
+  box.innerHTML = `<p class="muted">يُفحص الحركات…</p>`;
+  scoreArea.appendChild(box);
+  const text = voiceModalCorrectText;
+  return Promise.race([pending, new Promise((res) => setTimeout(() => res(null), 20000))]).then((r) => {
+    // Re-recorded or closed meanwhile: this result belongs to nothing on screen.
+    if (!box.isConnected || text !== voiceModalCorrectText) return null;
+    if (!r) { box.remove(); return null; }
+    if (!r.flags.length) { box.innerHTML = `<p class="vr-harakat-ok">✓ الحركات: لم يُسمع فيها خطأ.</p>`; return r.flags; }
+    const words = quranWords(text);
+    const spans = scoreArea.querySelectorAll(".vr-text .vr-word");
+    const items = r.flags.map((f) => {
+      if (spans[f.word]) spans[f.word].classList.add("harakat");
+      return `<li><b>${words[f.word] || ""}</b> — سُمِعَت «${f.letter}${f.heard}» (${VOWEL_NAME[f.heard]})، والصواب «${f.letter}${f.want}» (${VOWEL_NAME[f.want]})</li>`;
+    });
+    box.innerHTML = `<p class="vr-harakat-title">تنبيه الحركات <small class="muted">(تجريبي — لا يغيّر الدرجة)</small></p><ul>${items.join("")}</ul>`;
+    return r.flags;
+  });
 }
 
 // The mic button toggles: first tap starts listening, second tap stops it
@@ -6836,6 +7018,7 @@ on("btn-voice-round-start", "click", () => {
         learnMistakeThisRound = true;
         completeLearnRound();
       },
+      ref: { surah: item.surah, ayah: item.ayah },
     }
   );
 });
@@ -10949,10 +11132,11 @@ function finishListenBySaying() {
   }
   const audio = document.getElementById("review-audio");
   if (audio) audio.pause();
+  const item = reviewQueue[reviewIndex];
   openVoiceModal(listenRemainingText(), () => {
     closeVoiceModal();
     revealListenSeam(null);
-  }, { continueOnLowAccuracy: true, onFail: () => revealListenSeam(null) });
+  }, { continueOnLowAccuracy: true, onFail: () => revealListenSeam(null), ref: item && { surah: item.surah, ayah: item.ayah, from: listenSplitIndex } });
 }
 
 function finishListenByWriting() {
@@ -11386,7 +11570,7 @@ on("btn-learn-partial-wrong", "click", () => finishPartialRound(false));
 on("btn-review-voice", "click", () => {
   const item = reviewQueue[reviewIndex];
   if (!item) return;
-  openVoiceModal(item.text, revealForGrading, { continueOnLowAccuracy: true });
+  openVoiceModal(item.text, revealForGrading, { continueOnLowAccuracy: true, ref: { surah: item.surah, ayah: item.ayah } });
 });
 
 // Self-rating is the weakest link in the whole schedule: people overrate
@@ -11786,8 +11970,25 @@ function initSettingsPanel() {
       loadQuranModel().catch(() => {});
     }
     renderVoiceEngineNote();
+    renderHarakatField();
     syncSettingsSummaries();
   });
+
+  const harakatInput = document.getElementById("harakat-check");
+  if (harakatInput) {
+    harakatInput.checked = !!state.harakatCheck;
+    onHarakatModelChange(renderHarakatField);
+    renderHarakatField();
+    harakatInput.addEventListener("change", () => {
+      state.harakatCheck = harakatInput.checked;
+      saveState();
+      if (state.harakatCheck) {
+        if (harakatModel.state === "failed") harakatModel.state = "idle";
+        loadHarakatModel().catch(() => {});
+      }
+      renderHarakatField();
+    });
+  }
 
   if (numeralsSelect) numeralsSelect.addEventListener("change", () => {
     state.numerals = numeralsSelect.value;
@@ -12261,6 +12462,7 @@ startUp("الخلفية", applyBackground);
 startUp("شكل الأرقام", watchNumerals);
 startUp("الإعدادات", initSettingsPanel);
 startUp("نموذج التلاوة", preloadQuranModel);
+startUp("فحص الحركات", preloadHarakatModel);
 startUp("بطاقة الورد", initWirdCard);
 startUp("بطاقة المصحف", initMushafCard);
 startUp("تبويب التصفح", initBrowseTab);
