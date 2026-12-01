@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>مختبر التعرّف على التلاوة</title>
+<meta name="robots" content="noindex">
+<style>
+@font-face { font-family: "Tajawal"; src: url("/fonts/tajawal-400-arabic.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Tajawal"; src: url("/fonts/tajawal-700-arabic.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+:root {
+  --bg: #f4f1ea; --surface: #fffdf8; --text: #1f2a24; --muted: #6b746e; --border: #ddd6c8;
+  --primary: #1f6f54; --accent: #b8892f; --good: #2e7d4f; --bad: #b3452f; --warn: #b8862f;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #14171a; --surface: #1d2226; --text: #e8e6e1; --muted: #9aa19c; --border: #343b40;
+    --primary: #4fb38b; --accent: #d9b062; --good: #5cc48a; --bad: #e07a63; --warn: #e0b45c; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: "Tajawal", system-ui, sans-serif; line-height: 1.6; }
+main { max-width: 680px; margin: 0 auto; padding: 16px 16px 48px; }
+h1 { font-size: 1.25rem; margin: 6px 0 4px; }
+h2 { font-size: 1rem; margin: 0 0 10px; }
+p { margin: 0 0 8px; }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-top: 14px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+button, input { font: inherit; }
+button { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px; padding: 9px 16px; cursor: pointer; }
+button.primary { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 700; }
+button.rec { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 700; }
+button:disabled { opacity: .45; cursor: default; }
+label { display: inline-flex; gap: 6px; align-items: center; }
+input[type=number] { width: 4.5em; padding: 7px 8px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); text-align: center; }
+.bar { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; margin-top: 8px; }
+.bar > i { display: block; height: 100%; width: 0; background: var(--primary); transition: width .2s; }
+.ayah { font-family: "Amiri", "Scheherazade New", serif; font-size: 1.45rem; line-height: 2.1; margin: 8px 0 0; }
+.live { min-height: 2.4em; font-family: "Amiri", serif; font-size: 1.3rem; line-height: 2; margin-top: 10px; padding: 8px 10px; background: var(--bg); border-radius: 10px; }
+.live:empty::before { content: "…"; color: var(--muted); }
+.stat { font-size: 0.8rem; color: var(--muted); margin-top: 6px; }
+.result { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
+.result:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.result .head { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; }
+.result .text { font-family: "Amiri", serif; font-size: 1.15rem; line-height: 1.9; margin: 4px 0; }
+.score { font-variant-numeric: tabular-nums; }
+.ok { color: var(--good); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+.w-miss { color: var(--bad); text-decoration: line-through; } .w-extra { color: var(--warn); border-bottom: 2px dashed var(--warn); }
+audio { width: 100%; margin-top: 8px; }
+code { font-size: 0.8rem; }
+a { color: var(--primary); }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Amiri&display=swap">
+</head>
+<body>
+<main>
+  <h1>🧪 مختبر التعرّف على التلاوة</h1>
+  <p class="muted">صفحة تجربة منفصلة عن التطبيق. تقارن نموذجًا مدرَّبًا على التلاوة يعمل داخل الهاتف
+    (<a href="https://huggingface.co/Abdou/quran-asr-tiny" target="_blank" rel="noopener">quran-asr-tiny</a>، ١٩ ميغابايت، رخصة MIT)
+    بمحرّك الإملاء في المتصفّح الذي يستعمله التطبيق الآن — في الدقّة والسرعة، على هاتفك أنت.</p>
+
+  <section class="card">
+    <h2>١. النموذج</h2>
+    <div class="row">
+      <button id="btn-load" class="primary">نزّل النموذج وشغّله</button>
+      <span id="load-status" class="muted">لم يُحمَّل بعد.</span>
+    </div>
+    <div class="bar"><i id="load-bar"></i></div>
+    <p id="device" class="stat"></p>
+  </section>
+
+  <section class="card">
+    <h2>٢. الآية</h2>
+    <div class="row">
+      <label>السورة <input type="number" id="in-surah" min="1" max="114" value="2"></label>
+      <label>الآية <input type="number" id="in-ayah" min="1" value="255"></label>
+      <button id="btn-ayah">اعرضها</button>
+    </div>
+    <p id="ayah-ref" class="stat"></p>
+    <p id="ayah-text" class="ayah"></p>
+  </section>
+
+  <section class="card">
+    <h2>٣. التجارب</h2>
+    <p class="muted">اقرأ الآية نفسها مرّتين: مرّة للنموذج ومرّة لمحرّك المتصفّح. وتجربة القارئ تقيس السرعة على هاتفك دون ميكروفون.</p>
+    <div class="row">
+      <button id="btn-rec-model" disabled>🎙️ اقرأ — النموذج</button>
+      <button id="btn-rec-web">🎙️ اقرأ — محرّك المتصفّح</button>
+      <button id="btn-reciter" disabled>🔊 تلاوة الشيخ هاني الرفاعي</button>
+    </div>
+    <p id="live-label" class="stat"></p>
+    <div id="live" class="live"></div>
+    <p id="live-stat" class="stat"></p>
+    <audio id="playback" controls hidden></audio>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content: space-between">
+      <h2 style="margin:0">٤. النتائج</h2>
+      <button id="btn-copy">📋 انسخ النتائج</button>
+    </div>
+    <p class="muted">خطأ الكلمات والحروف، الأقلّ أفضل. النموذج يكتب بالرسم العثماني فيُقارَن به، ومحرّك المتصفّح يكتب بالإملاء فيُقارَن به؛ وكلاهما بلا تشكيل وبصور الألف والياء والتاء موحّدة.</p>
+    <div id="results"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const API = "https://api.alquran.cloud/v1";
+const RECITER = "https://everyayah.com/data/Hani_Rifai_192kbps/";   // a reciter the model never trained on
+const LIVE_WINDOW_S = 8;      // while reciting, the last few seconds are decoded again and again
+const LIVE_EVERY_MS = 1000;
+
+const results = [];
+let ayah = null;              // { surah, ayah, uthmani, clean }
+let worker = null, ready = false, busy = false, pending = null;
+
+// ---------- the worker
+function startWorker() {
+  worker = new Worker("asr-worker.js");
+  worker.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === "progress") {
+      $("load-bar").style.width = `${m.total ? (100 * m.loaded) / m.total : 50}%`;
+      $("load-status").textContent = `يُنزَّل… ${(m.loaded / 1048576).toFixed(1)} / ${(m.total / 1048576).toFixed(1)} ميغابايت`;
+    } else if (m.type === "ready") {
+      ready = true;
+      $("load-bar").style.width = "100%";
+      $("load-status").textContent = `جاهز في ${m.ms} مللي ثانية${m.cached ? " (من ذاكرة الجهاز)" : ""} · خيوط ${m.threads}`;
+      $("btn-rec-model").disabled = $("btn-reciter").disabled = false;
+      $("btn-load").disabled = true;
+      device.threads = m.threads; device.loadMs = m.ms; device.cached = m.cached;
+      showDevice();
+    } else if (m.type === "result" || m.type === "error") {
+      busy = false;
+      const p = pending; pending = null;
+      if (p) (m.type === "error" ? p.reject(new Error(m.message)) : p.resolve(m));
+    }
+  };
+}
+function decode(samples) {
+  return new Promise((resolve, reject) => {
+    busy = true; pending = { resolve, reject };
+    worker.postMessage({ type: "decode", id: Date.now(), samples });
+  });
+}
+$("btn-load").onclick = () => {
+  $("btn-load").disabled = true;
+  $("load-status").textContent = "يبدأ…";
+  if (!worker) startWorker();
+  worker.postMessage({ type: "load" });
+};
+
+const device = { cores: navigator.hardwareConcurrency || "?", isolated: self.crossOriginIsolated, ua: navigator.userAgent };
+function showDevice() {
+  const ua = device.ua.match(/Android [\d.]+|iPhone OS [\d_]+|Windows NT [\d.]+|Mac OS X [\d_]+|Linux/);
+  const br = device.ua.match(/(Chrome|CriOS|Firefox|Version)\/[\d.]+/);
+  $("device").textContent = `الجهاز: ${ua ? ua[0] : "?"} · ${br ? br[0] : "?"} · أنوية ${device.cores}${device.threads ? ` · خيوط النموذج ${device.threads}` : ""}`;
+}
+showDevice();
+
+// ---------- the ayah
+async function loadAyah() {
+  const s = +$("in-surah").value, a = +$("in-ayah").value;
+  $("ayah-ref").textContent = "…";
+  try {
+    const json = await (await fetch(`${API}/ayah/${s}:${a}/editions/quran-uthmani,quran-simple-clean`)).json();
+    const [u, c] = json.data;
+    ayah = { surah: s, ayah: a, uthmani: u.text, clean: c.text, name: u.surah.name };
+    $("ayah-ref").textContent = `${u.surah.name} · ${a}`;
+    $("ayah-text").textContent = u.text;
+  } catch (e) {
+    $("ayah-ref").textContent = "تعذّر جلب الآية — تحقّق من الاتصال.";
+  }
+}
+$("btn-ayah").onclick = loadAyah;
+loadAyah();
+
+// ---------- scoring: each engine against the spelling it writes in - the
+// model writes the Uthmani rasm it was trained on (الكتب, السموت), the browser's
+// engine writes standard spelling (الكتاب, السماوات) - both folded the way the
+// model's own labels were (code/quran_asr/text.py): marks and small letters
+// gone, alif forms -> ا, ى/ئ -> ي, ؤ -> و, ة -> ه. A word-level spelling table
+// cannot do this fairly: «وسع» is both وَسِعَ and وَٰسِعٌ.
+const BASMALA = "بسم الله الرحمن الرحيم";
+const ISTIADHA = ["اعوذ بالله من الشيطان الرجيم", "اعوذ بالله السميع العليم من الشيطان الرجيم"];
+const FOLD = { "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ئ": "ي", "ؤ": "و", "ة": "ه" };
+const LETTERS = "ءابتثجحخدذرزسشصضطظعغفقكلمنهوي";
+// Standard spelling seats the hamza by rule, and two spellings of one word
+// differ only in where it sits (يؤوده / يئوده): for the browser's engine the
+// hamza and its seat are left out of the comparison altogether.
+const HAMZA_FREE = { "ء": "", "ؤ": "", "ئ": "", "أ": "ا", "إ": "ا", "آ": "ا" };
+function normWord(w, hamzaFree) {
+  let out = "";
+  for (const ch of w) {
+    const o = ch.codePointAt(0);
+    if ((o >= 0x064B && o <= 0x065F) || o === 0x0670 || (o >= 0x06D6 && o <= 0x06ED) || o === 0x0640) continue;
+    const c = hamzaFree && ch in HAMZA_FREE ? HAMZA_FREE[ch] : FOLD[ch] || ch;
+    if (!c) continue;
+    if (LETTERS.includes(c)) out += c;
+  }
+  return out;
+}
+function norm(text, hamzaFree) {
+  const out = [];
+  for (const w of String(text || "").split(/\s+/)) {
+    const n = normWord(w, hamzaFree);
+    if ((n === "ا" || n === "ي") && out.length) out[out.length - 1] += n;   // a tanween alif split off its word
+    else if (n) out.push(n);
+  }
+  return out;
+}
+function stripOpening(words, ref) {
+  let w = words.slice();
+  for (const p of [...ISTIADHA, BASMALA]) {
+    const pw = norm(p, true);
+    const refStarts = pw.every((x, k) => ref[k] === x);
+    if (!refStarts && pw.every((x, k) => w[k] === x)) w = w.slice(pw.length);
+  }
+  return w;
+}
+function edits(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  // The alignment, for showing which words went wrong.
+  const ops = []; let i = a.length, j = b.length;
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && d[i][j] === d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) { ops.unshift(a[i - 1] === b[j - 1] ? ["ok", a[i - 1]] : ["sub", a[i - 1], b[j - 1]]); i--; j--; }
+    else if (i > 0 && d[i][j] === d[i - 1][j] + 1) { ops.unshift(["miss", a[i - 1]]); i--; }
+    else { ops.unshift(["extra", b[j - 1]]); j--; }
+  }
+  return { n: d[a.length][b.length], ops };
+}
+function score(hypText, { uthmani }) {
+  let ref = norm(uthmani ? ayah.uthmani : ayah.clean, !uthmani);
+  if (ayah.surah !== 1 && ayah.ayah === 1) ref = stripOpening(ref, []);   // the basmala is not the ayah
+  const hyp = stripOpening(norm(hypText, !uthmani), ref);
+  const w = edits(ref, hyp);
+  const c = edits([...ref.join("")], [...hyp.join("")]);
+  return { wer: ref.length ? (100 * w.n) / ref.length : 0, cer: ref.length ? (100 * c.n) / ref.join("").length : 0, ops: w.ops, refWords: ref.length };
+}
+
+// ---------- results
+function addResult(r) {
+  results.unshift(r);
+  const s = score(r.text, { uthmani: r.uthmani });
+  r.wer = s.wer; r.cer = s.cer;
+  const box = document.createElement("div");
+  box.className = "result";
+  const cls = (x) => (x <= 5 ? "ok" : x <= 20 ? "warn" : "bad");
+  const shown = s.ops.map(([k, a, b]) => k === "ok" ? a : k === "miss" ? `<span class="w-miss">${a}</span>` : k === "extra" ? `<span class="w-extra">${a}</span>` : `<span class="w-miss">${a}</span> <span class="w-extra">${b}</span>`).join(" ");
+  box.innerHTML = `<div class="head"><span>${r.label}</span><span class="score"><span class="${cls(s.wer)}">كلمات ${s.wer.toFixed(1)}٪</span> · <span class="${cls(s.cer)}">حروف ${s.cer.toFixed(1)}٪</span></span></div>
+    <p class="text">${shown || "—"}</p>
+    <p class="stat">${ayah.name} ${ayah.ayah} · الصوت ${r.sec.toFixed(1)} ث${r.inferMs != null ? ` · فكّ التسجيل كاملًا ${r.inferMs} مللي (${(r.sec * 1000 / Math.max(1, r.inferMs)).toFixed(1)}× أسرع من الزمن الحقيقي)` : ""}${r.liveMs ? ` · فكّ آخر ${LIVE_WINDOW_S} ث أثناء القراءة: وسيط ${r.liveMs} مللي` : ""}</p>`;
+  $("results").prepend(box);
+}
+$("btn-copy").onclick = async () => {
+  const lines = [`الجهاز: ${device.ua}`, `أنوية ${device.cores} · خيوط ${device.threads || "?"} · تحميل النموذج ${device.loadMs || "?"} مللي${device.cached ? " (مخزّن)" : ""}`];
+  for (const r of results.slice().reverse()) {
+    lines.push(`- ${r.label} | ${r.ref} | كلمات ${r.wer.toFixed(1)}% حروف ${r.cer.toFixed(1)}% | صوت ${r.sec.toFixed(1)}ث${r.inferMs != null ? ` | فكّ ${r.inferMs}مللي` : ""}${r.liveMs ? ` | مباشر ${r.liveMs}مللي` : ""} | «${r.text}»`);
+  }
+  const text = lines.join("\n");
+  try { await navigator.clipboard.writeText(text); $("btn-copy").textContent = "✓ نُسخت"; }
+  catch (e) { prompt("انسخ النتائج:", text); }
+  setTimeout(() => { $("btn-copy").textContent = "📋 انسخ النتائج"; }, 1800);
+};
+
+// ---------- 16 kHz audio
+async function toMono16k(buffer) {
+  const off = new OfflineAudioContext(1, Math.ceil(buffer.duration * 16000), 16000);
+  const src = off.createBufferSource(); src.buffer = buffer; src.connect(off.destination); src.start();
+  return (await off.startRendering()).getChannelData(0);
+}
+function resample(input, from) {
+  if (from === 16000) return input;
+  const ratio = from / 16000, out = new Float32Array(Math.floor(input.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const x = i * ratio, k = Math.floor(x), f = x - k;
+    out[i] = input[k] * (1 - f) + (input[k + 1] || 0) * f;
+  }
+  return out;
+}
+function concat(chunks) {
+  const n = chunks.reduce((s, c) => s + c.length, 0), out = new Float32Array(n);
+  let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+function wav(samples) {
+  const buf = new ArrayBuffer(44 + samples.length * 2), v = new DataView(buf);
+  const w = (o, s) => [...s].forEach((ch, i) => v.setUint8(o + i, ch.charCodeAt(0)));
+  w(0, "RIFF"); v.setUint32(4, 36 + samples.length * 2, true); w(8, "WAVEfmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 0x7fff, true);
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+// ---------- test 1: the model, from the microphone, live
+let rec = null;
+$("btn-rec-model").onclick = async () => {
+  if (rec) return stopModelRec();
+  if (!ayah) await loadAyah();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } }); }
+  catch (e) { $("live-label").textContent = `تعذّر فتح الميكروفون: ${e.message}`; return; }
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  const code = "class C extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',C)";
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+  const src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, "cap"), mute = ctx.createGain();
+  mute.gain.value = 0; src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+  rec = { stream, ctx, chunks: [], rate: ctx.sampleRate, liveMs: [], started: performance.now() };
+  node.port.onmessage = (e) => rec && rec.chunks.push(e.data);
+  $("btn-rec-model").textContent = "⏹ أوقف"; $("btn-rec-model").className = "rec";
+  $("btn-rec-web").disabled = $("btn-reciter").disabled = true;
+  $("live-label").textContent = "النموذج يستمع… (يُفكّ آخر ما سُمع كلّ ثانية)";
+  $("live").textContent = ""; $("live-stat").textContent = ""; $("playback").hidden = true;
+  rec.timer = setInterval(async () => {
+    if (!rec || busy) return;
+    const all = resample(concat(rec.chunks), rec.rate);
+    const tail = all.subarray(Math.max(0, all.length - LIVE_WINDOW_S * 16000));
+    if (tail.length < 8000) return;
+    const t0 = performance.now();
+    try {
+      const r = await decode(tail);
+      if (!rec) return;
+      const ms = Math.round(performance.now() - t0);
+      rec.liveMs.push(ms);
+      $("live").textContent = r.text;
+      $("live-stat").textContent = `${(all.length / 16000).toFixed(1)} ث مسموعة · فكّ آخر ${(tail.length / 16000).toFixed(1)} ث في ${ms} مللي`;
+    } catch (e) { $("live-stat").textContent = e.message; }
+  }, LIVE_EVERY_MS);
+};
+async function stopModelRec() {
+  const r = rec; rec = null;
+  clearInterval(r.timer);
+  r.stream.getTracks().forEach((t) => t.stop());
+  await r.ctx.close();
+  $("btn-rec-model").textContent = "🎙️ اقرأ — النموذج"; $("btn-rec-model").className = "";
+  $("btn-rec-web").disabled = $("btn-reciter").disabled = false;
+  const samples = resample(concat(r.chunks), r.rate);
+  $("playback").src = URL.createObjectURL(wav(samples)); $("playback").hidden = false;
+  while (busy) await new Promise((res) => setTimeout(res, 50));
+  $("live-label").textContent = "يُفكّ التسجيل كاملًا…";
+  const t0 = performance.now();
+  const out = await decode(samples);
+  const inferMs = Math.round(performance.now() - t0);
+  $("live").textContent = out.text;
+  $("live-label").textContent = "النموذج — التسجيل كاملًا:";
+  const live = r.liveMs.slice().sort((a, b) => a - b);
+  addResult({ label: "🎙️ النموذج (صوتك)", ref: `${ayah.surah}:${ayah.ayah}`, text: out.text, uthmani: true,
+    sec: samples.length / 16000, inferMs, liveMs: live.length ? live[live.length >> 1] : null });
+}
+
+// ---------- test 2: the browser's own engine, as the app uses it now
+let web = null;
+$("btn-rec-web").onclick = async () => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { $("live-label").textContent = "هذا المتصفّح لا يدعم محرّك التعرّف على الكلام."; return; }
+  if (web) return stopWeb();
+  if (!ayah) await loadAyah();
+  web = { base: "", finals: [], interim: "", started: performance.now(), on: true };
+  const open = () => {
+    const r = new SR(); r.lang = "ar-SA"; r.continuous = true; r.interimResults = true;
+    r.onresult = (e) => {
+      let interim = "";
+      for (let i = 0; i < e.results.length; i++) {
+        if (e.results[i].isFinal) web.finals[i] = e.results[i][0].transcript; else interim += e.results[i][0].transcript;
+      }
+      web.interim = interim;
+      $("live").textContent = `${web.base} ${web.finals.filter(Boolean).join(" ")} ${interim}`.trim();
+    };
+    r.onerror = (e) => { if (e.error === "not-allowed") { $("live-label").textContent = "رُفض الميكروفون."; stopWeb(); } };
+    r.onend = () => { if (!web || !web.on) return; web.base = `${web.base} ${web.finals.filter(Boolean).join(" ")}`.trim(); web.finals = []; try { r.start(); } catch (e) { setTimeout(() => web && web.on && r.start(), 300); } };
+    web.r = r; r.start();
+  };
+  open();
+  $("btn-rec-web").textContent = "⏹ أوقف"; $("btn-rec-web").className = "rec";
+  $("btn-rec-model").disabled = $("btn-reciter").disabled = true;
+  $("live-label").textContent = "محرّك المتصفّح يستمع…"; $("live").textContent = ""; $("live-stat").textContent = ""; $("playback").hidden = true;
+};
+function stopWeb() {
+  const w = web; web = null;
+  if (!w) return;
+  w.on = false; try { w.r.abort(); } catch (e) { /* stopped */ }
+  $("btn-rec-web").textContent = "🎙️ اقرأ — محرّك المتصفّح"; $("btn-rec-web").className = "";
+  $("btn-rec-model").disabled = $("btn-reciter").disabled = !ready;
+  const text = `${w.base} ${w.finals.filter(Boolean).join(" ")} ${w.interim}`.replace(/\s+/g, " ").trim();
+  $("live-label").textContent = "محرّك المتصفّح — ما سُمع:";
+  addResult({ label: "🎙️ محرّك المتصفّح (صوتك)", ref: `${ayah.surah}:${ayah.ayah}`, text, uthmani: false, sec: (performance.now() - w.started) / 1000, inferMs: null });
+}
+
+// ---------- test 3: a reciter's recording, for speed without a microphone
+$("btn-reciter").onclick = async () => {
+  if (!ayah) await loadAyah();
+  const id = String(ayah.surah).padStart(3, "0") + String(ayah.ayah).padStart(3, "0");
+  $("btn-reciter").disabled = true;
+  $("live-label").textContent = "تُنزَّل التلاوة…"; $("live").textContent = ""; $("live-stat").textContent = "";
+  try {
+    const buf = await (await fetch(`${RECITER}${id}.mp3`)).arrayBuffer();
+    const samples = await toMono16k(await new AudioContext().decodeAudioData(buf));
+    $("playback").src = URL.createObjectURL(wav(samples)); $("playback").hidden = false;
+    $("live-label").textContent = "يُفكّ…";
+    const t0 = performance.now();
+    const out = await decode(samples);
+    const inferMs = Math.round(performance.now() - t0);
+    $("live").textContent = out.text;
+    $("live-label").textContent = "النموذج — تلاوة الشيخ هاني الرفاعي:";
+    addResult({ label: "🔊 النموذج (هاني الرفاعي)", ref: `${ayah.surah}:${ayah.ayah}`, text: out.text, uthmani: true, sec: samples.length / 16000, inferMs });
+  } catch (e) {
+    $("live-label").textContent = `تعذّر: ${e.message}`;
+  }
+  $("btn-reciter").disabled = false;
+};
+</script>
+</body>
+</html>

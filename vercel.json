@@ -3,5 +3,14 @@
     { "source": "/(dashboard|learn|browse|review|settings|mushaf)", "destination": "/index.html" },
     { "source": "/(dashboard|learn|browse|review|mushaf)/(settings|mushaf)", "destination": "/index.html" },
     { "source": "/(dashboard|learn|browse|review)/(mushaf)/(settings)", "destination": "/index.html" }
+  ],
+  "headers": [
+    {
+      "source": "/lab/(.*)",
+      "headers": [
+        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
+        { "key": "Cross-Origin-Embedder-Policy", "value": "credentialless" }
+      ]
+    }
   ]
 }
