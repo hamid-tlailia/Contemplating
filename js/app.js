@@ -5304,6 +5304,7 @@ async function stopVoiceModalRecording() {
   // before the button was pressed is still being decoded, and the transcript
   // waits for it rather than leaving the last words behind.
   const recognition = voiceModalRecognition;
+  const engine = recognition && recognition.finish ? "model" : "browser";
   if (recognition && recognition.finish) {
     voiceModalFinishing = true;
     setVoiceMicState("resuming");
@@ -5323,6 +5324,7 @@ async function stopVoiceModalRecording() {
     return;
   }
   voiceModalAudit.push({
+    engine,
     raw: voiceModalLiveTranscript.trim(),
     heard: transcript,
     lowConfidence: !!(voiceLive && voiceLive.lowConfidence),
@@ -5436,10 +5438,14 @@ function renderVoiceHeard() {
   if (!current) { box.innerHTML = ""; box.classList.add("hidden"); return; }
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const earlier = voiceModalAudit.slice(0, -1);
-  box.innerHTML = `<span class="vh-label">ما سمعه المحرّك:</span> <span class="vh-text">${esc(current.raw || current.heard)}</span>${
+  // Which engine heard it, said - they spell differently (the Quran model
+  // writes the Uthmani rasm: الايت, يسلونك), and a transcript that cannot be
+  // traced to its engine cannot be judged.
+  const by = (a) => (a.engine === "model" ? "نموذج التلاوة" : "محرّك المتصفّح");
+  box.innerHTML = `<span class="vh-label">ما سمعه ${by(current)}:</span> <span class="vh-text">${esc(current.raw || current.heard)}</span>${
     current.edited != null && current.edited !== current.heard ? `<span class="vh-edited">وصُحِّح إلى: ${esc(current.edited)}</span>` : ""
   }${earlier.length ? `<details class="vh-earlier"><summary>المحاولات السابقة (${earlier.length})</summary>${
-    earlier.map((a, i) => `<p>${i + 1}. ${esc(a.raw || a.heard)}${a.edited != null && a.edited !== a.heard ? ` ← ${esc(a.edited)}` : ""}${a.accuracy != null ? ` · ${a.accuracy}%` : ""}</p>`).join("")
+    earlier.map((a, i) => `<p>${i + 1}. ${by(a)}: ${esc(a.raw || a.heard)}${a.edited != null && a.edited !== a.heard ? ` ← ${esc(a.edited)}` : ""}${a.accuracy != null ? ` · ${a.accuracy}%` : ""}</p>`).join("")
   }</details>` : ""}`;
   box.classList.remove("hidden");
 }

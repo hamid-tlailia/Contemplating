@@ -116,7 +116,7 @@ const tests = {
     document.getElementById("btn-voice-verify").click(); await wait(1100);
     const heard = document.getElementById("voice-heard");
     const t = heard ? heard.textContent : "";
-    return { pass: __cb[0] === 100 && t.includes("الناس") && t.includes("صُحِّح"), info: `نجح ${JSON.stringify(__cb)} · المسموع «${t.slice(0, 90)}»` };
+    return { pass: __cb[0] === 100 && t.includes("الناس") && t.includes("صُحِّح") && t.includes("ما سمعه محرّك المتصفّح"), info: `نجح ${JSON.stringify(__cb)} · المسموع «${t.slice(0, 90)}»` };
   },
 };
 (async () => {
