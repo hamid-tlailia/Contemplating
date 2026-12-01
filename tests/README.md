@@ -21,6 +21,7 @@ node tests/recite-diff.test.js     # «سمِّع على الصفحة» متطا
 node tests/recite-mic.test.js      # ميكروفون «سمِّع على الصفحة»
 node tests/model-spelling.test.js  # المطابِق يقبل كلمات القرآن كلّها كما يكتبها نموذج التلاوة
 node tests/model-engine.test.js    # نموذج التلاوة محرّكًا: النموذج الحقيقيّ وتلاوةٌ حقيقية في الميكروفون
+node tests/model-guided.test.js    # التوجيه بالآية: يصحّح سوء السمع ولا يخفي خطأ القارئ (TAU=… لتجربة عتبةٍ أخرى)
 ```
 
 `model-engine` يحتاج اتصالًا في أوّل تشغيل (Hugging Face وjsDelivr) وffmpeg، ويستعمل

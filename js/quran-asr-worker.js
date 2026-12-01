@@ -8,9 +8,10 @@
 //
 // The app's optional recognition engine (see QuranModelRecognition in app.js).
 //
-// Messages in:  { type: "load" } | { type: "decode", id, samples: Float32Array }
+// Messages in:  { type: "load" } | { type: "decode", id, samples: Float32Array, expected?: ayah text }
 // Messages out: { type: "progress", loaded, total } | { type: "ready", ms, cached }
-//               | { type: "result", id, text, confidence, words: [{ text, start, end }], ms: { feat, infer }, frames }
+//               | { type: "result", id, text, raw, regions, confidence, words: [{ text, start, end }], ms: { feat, infer }, frames }
+//               (text: guided by `expected` when it was given; raw: what was heard, unguided)
 //               (start/end of each word in samples of the audio it was given)
 //               | { type: "error", id, message }
 
@@ -110,6 +111,176 @@ function fbank(wave) {
 const SPACE = 30;
 const TOKENS = ["", "ء", "ا", "ب", "ت", "ث", "ج", "ح", "خ", "د", "ذ", "ر", "ز", "س", "ش", "ص", "ض", "ط", "ظ", "ع", "غ", "ف", "ق", "ك", "ل", "م", "ن", "ه", "و", "ي", " "];
 
+// ---------- guided by the ayah
+//
+// The model writes what it heard with nothing to go on but the sound, and now
+// and then misreads a word it was given perfectly - «وا رلك» for ﴿يَسْـَٔلُونَكَ﴾,
+// the first word of an ayah, with nothing before it to hear it by. But the
+// app knows what the reciter is reciting. So where what was written differs
+// from the ayah, the model is asked a narrower question about that stretch of
+// audio: how likely is it that the ayah's own words are what is in it,
+// against the best it could find? The answer comes from its own letter
+// probabilities, frame by frame (a forced CTC alignment of the ayah's words,
+// against the free best path over the same frames). Close: the words were
+// said and misread, and the ayah's stand. Far: it is a real mistake, and what
+// was heard stands - which is what the check is there to catch.
+//
+// TAU is that distance, per frame, in natural log units; chosen by measuring,
+// not guessing (tests/model-guided.test.js): reciters' recitations of the
+// ayah itself on one side, the same recitations against an ayah with a word
+// changed, dropped or added on the other.
+const GUIDE_TAU = 0.55;
+const FOLD = { "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ٲ": "ا", "ٳ": "ا", "ى": "ي", "ئ": "ي", "ے": "ي", "ی": "ي", "ؤ": "و", "ة": "ه", "ک": "ك" };
+const TOKEN_OF = new Map(TOKENS_LIST().map((t, i) => [t, i]));
+function TOKENS_LIST() { return ["", "ء", "ا", "ب", "ت", "ث", "ج", "ح", "خ", "د", "ذ", "ر", "ز", "س", "ش", "ص", "ض", "ط", "ظ", "ع", "غ", "ف", "ق", "ك", "ل", "م", "ن", "ه", "و", "ي", " "]; }
+const isMark = (c) => { const o = c.codePointAt(0); return (o >= 0x064B && o <= 0x065F) || o === 0x0670 || (o >= 0x06D6 && o <= 0x06ED) || o === 0x0640 || o === 0x200F || o === 0x06DE || (o >= 0x0660 && o <= 0x0669); };
+// The ayah's words the way the model was taught to write them (its own label
+// rules, code/quran_asr/text.py): letters only, letter variants folded.
+function modelWords(text) {
+  const out = [];
+  for (const w of String(text || "").replace(/\u00a0/g, " ").split(/\s+/)) {
+    let n = "";
+    for (const c of w) { if (isMark(c)) continue; const f = FOLD[c] || c; if (TOKEN_OF.has(f) && f !== " " && f !== "") n += f; }
+    if ((n === "ا" || n === "ي") && out.length) out[out.length - 1] += n; else if (n) out.push(n);
+  }
+  return out;
+}
+
+// The best CTC path of label sequence `seq` over frames [a, b) - blanks
+// allowed between and around the labels - with, for every frame, the state it
+// was spent in (odd: label (s-1)/2 of `seq`; even: the blank after label
+// s/2-1, or before the first): so each word's own frames can be scored on
+// their own, at exactly what the path paid for them.
+function forcedPath(lp, V, a, b, seq) {
+  const S = 2 * seq.length + 1, T = b - a;
+  const lab = (s) => (s % 2 ? seq[(s - 1) / 2] : 0);
+  const back = new Int8Array(T * S);
+  let prev = new Float64Array(S).fill(-Infinity), cur = new Float64Array(S);
+  for (let t = 0; t < T; t++) {
+    cur.fill(-Infinity);
+    for (let s = 0; s < S; s++) {
+      let best = -Infinity, from = 0;
+      if (t === 0) { if (s <= 1) best = 0; }
+      else {
+        best = prev[s];
+        if (s > 0 && prev[s - 1] > best) { best = prev[s - 1]; from = 1; }
+        if (s > 1 && lab(s) !== 0 && lab(s) !== lab(s - 2) && prev[s - 2] > best) { best = prev[s - 2]; from = 2; }
+      }
+      if (best > -Infinity) { cur[s] = best + lp[(a + t) * V + lab(s)]; back[t * S + s] = from; }
+    }
+    [prev, cur] = [cur, prev];
+  }
+  let s = S > 1 && prev[S - 2] > prev[S - 1] ? S - 2 : S - 1;
+  const score = prev[s];
+  if (!(score > -Infinity)) return { score: -Infinity, state: null };
+  const state = new Int16Array(T);
+  for (let t = T - 1; t >= 0; t--) { state[t] = s; s -= back[t * S + s]; }
+  return { score, state };
+}
+
+function frameBest(lp, V, t) { let m = -Infinity; for (let v = 0; v < V; v++) if (lp[t * V + v] > m) m = lp[t * V + v]; return m; }
+
+// How far each of `words` is from the best the model could find, per frame of
+// its own: forced along the best path for the words, against the free best
+// path over the same frames. The spaces either side may or may not be there.
+function wordGaps(lp, V, a, b, words) {
+  const variants = [];
+  const core = [], owner = [];
+  words.forEach((w, k) => {
+    if (k) { core.push(SPACE); owner.push(k - 1); }
+    for (const c of w) { core.push(TOKEN_OF.get(c)); owner.push(k); }
+  });
+  for (const lead of [false, true]) for (const tail of [false, true]) {
+    const seq = [...(lead ? [SPACE] : []), ...core, ...(tail ? [SPACE] : [])];
+    const own = [...(lead ? [0] : []), ...owner, ...(tail ? [words.length - 1] : [])];
+    variants.push({ seq, own, ...forcedPath(lp, V, a, b, seq) });
+  }
+  const best = variants.reduce((x, y) => (y.score > x.score ? y : x));
+  if (!best.state) return words.map(() => Infinity);
+  const forced = new Float64Array(words.length), free = new Float64Array(words.length), n = new Int32Array(words.length);
+  for (let t = 0; t < b - a; t++) {
+    const st = best.state[t];
+    const li = st % 2 ? (st - 1) / 2 : st / 2 - 1;      // the label it is on, or the one before its blank
+    const k = li < 0 ? 0 : best.own[li];
+    forced[k] += lp[(a + t) * V + (st % 2 ? best.seq[li] : 0)];
+    free[k] += frameBest(lp, V, a + t);
+    n[k]++;
+  }
+  return words.map((_, k) => (n[k] ? (free[k] - forced[k]) / n[k] : Infinity));
+}
+
+// Words heard against the ayah's words, aligned (a word-level edit alignment
+// where the ayah's words before and after what was heard cost nothing - a
+// stretch of a recitation is part of its ayah). Returns the runs where they
+// differ, each with the ayah's words and the heard words in it.
+function differences(heard, ayah) {
+  const n = ayah.length, m = heard.length;
+  const D = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
+  for (let j = 1; j <= m; j++) D[0][j] = j;
+  for (let i = 1; i <= n; i++) {
+    D[i][0] = 0;                                  // ayah words before what was heard: free
+    for (let j = 1; j <= m; j++) {
+      const same = ayah[i - 1] === heard[j - 1].text;
+      D[i][j] = Math.min(D[i - 1][j - 1] + (same ? 0 : 1), D[i - 1][j] + 1, D[i][j - 1] + 1);
+    }
+  }
+  let i = 0, best = Infinity;
+  for (let k = 0; k <= n; k++) if (D[k][m] < best || (D[k][m] === best && k > i)) { best = D[k][m]; i = k; }
+  // Walk back: which ayah word each heard word stands for.
+  const ops = []; let j = m;
+  while (j > 0) {
+    if (i > 0 && D[i][j] === D[i - 1][j - 1] + (ayah[i - 1] === heard[j - 1].text ? 0 : 1)) { ops.unshift({ e: i - 1, h: j - 1, same: ayah[i - 1] === heard[j - 1].text }); i--; j--; }
+    else if (i > 0 && D[i][j] === D[i - 1][j] + 1) { ops.unshift({ e: i - 1, h: -1 }); i--; }
+    else { ops.unshift({ e: -1, h: j - 1 }); j--; }
+  }
+  const runs = []; let run = null, before = -1;
+  for (const op of ops) {
+    if (op.same) { if (run) { run.next = op.h; runs.push(run); run = null; } before = op.h; continue; }
+    if (!run) run = { prev: before, next: -1, e: [], h: [] };
+    if (op.e >= 0) run.e.push(op.e);
+    if (op.h >= 0) run.h.push(op.h);
+  }
+  if (run) runs.push(run);
+  return runs;
+}
+
+// The heard words, with every difference from the ayah that the audio itself
+// supports turned back into the ayah's words.
+function guided(lp, V, len, heard, ayahText, tau = GUIDE_TAU) {
+  const ayah = modelWords(ayahText);
+  if (!ayah.length || !heard.length) return { words: heard, regions: [] };
+  const regions = [];
+  const out = heard.map((w) => ({ ...w }));
+  const replace = new Map();               // first heard index -> { through, words }
+  for (const run of differences(heard, ayah)) {
+    if (!run.e.length) continue;           // only extra words: nothing of the ayah to ask about
+    if (!run.h.length && (run.prev < 0 || run.next < 0)) continue; // ayah words outside what was heard
+    const a = run.prev >= 0 ? heard[run.prev].end : 0;
+    const b = run.next >= 0 ? heard[run.next].start : len;
+    if (b - a < 2) { regions.push({ expected: run.e.map((k) => ayah[k]).join(" "), heard: "", gap: Infinity, accepted: false }); continue; }
+    const words = run.e.map((k) => ayah[k]);
+    // Every word on its own frames: one wrong word is not averaged away by
+    // a misread one beside it.
+    const gaps = wordGaps(lp, V, a, b, words);
+    const gap = Math.max(...gaps);
+    const accepted = gap <= tau;
+    regions.push({ expected: words.join(" "), heard: run.h.map((k) => heard[k].text).join(" "), gap: Math.round(gap * 1000) / 1000, accepted });
+    if (accepted) {
+      if (run.h.length) replace.set(run.h[0], { through: run.h[run.h.length - 1], words, start: heard[run.h[0]].start, end: heard[run.h[run.h.length - 1]].end });
+      else replace.set(`after${run.prev}`, { words, start: a, end: b });
+    }
+  }
+  const result = [];
+  for (let k = 0; k < out.length; k++) {
+    const r = replace.get(k);
+    if (r) { r.words.forEach((w) => result.push({ text: w, start: r.start, end: r.end })); k = r.through; }
+    else result.push(out[k]);
+    const after = replace.get(`after${k}`);
+    if (after) after.words.forEach((w) => result.push({ text: w, start: after.start, end: after.end }));
+  }
+  return { words: result, regions };
+}
+
 async function fetchModel() {
   // Kept in the Cache API: 19 MB once, then offline.
   let cache = null;
@@ -178,8 +349,12 @@ onmessage = async (e) => {
         prev = best;
       }
       if (cur) words.push(cur);
-      for (const w of words) { w.start = Math.round(w.start * perFrame); w.end = Math.round(w.end * perFrame); }
-      postMessage({ type: "result", id: msg.id, text: words.map((w) => w.text).join(" "), words, frames,
+      const raw = words.map((w) => w.text).join(" ");
+      // Guided by the ayah when the app says which it is (frames still).
+      let final = words, regions = [];
+      if (msg.expected) ({ words: final, regions } = guided(lp.data, V, len, words, msg.expected, msg.tau == null ? GUIDE_TAU : msg.tau));
+      for (const w of final) { w.start = Math.round(w.start * perFrame); w.end = Math.round(w.end * perFrame); }
+      postMessage({ type: "result", id: msg.id, text: final.map((w) => w.text).join(" "), raw, regions, words: final, frames,
         confidence: letters ? sure / letters : 0,
         ms: { feat: Math.round(t1 - t0), infer: Math.round(t2 - t1) } });
     }

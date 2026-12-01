@@ -4865,13 +4865,15 @@ function preloadQuranModel() {
   if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 5000 }); else setTimeout(go, 3000);
 }
 
-// One decode at a time - the model runs one - in the order asked.
-function quranModelDecode(samples) {
+// One decode at a time - the model runs one - in the order asked. Given the
+// text being recited, the model's reading is checked against it (see "guided
+// by the ayah" in js/quran-asr-worker.js).
+function quranModelDecode(samples, expected, tau) {
   const run = quranModel.chain.then(() => new Promise((resolve, reject) => {
     const id = quranModel.nextId++;
     quranModel.busy = true;
     quranModel.waiting.set(id, { resolve, reject });
-    quranModel.worker.postMessage({ type: "decode", id, samples }, [samples.buffer]);
+    quranModel.worker.postMessage({ type: "decode", id, samples, expected: expected || "", tau }, [samples.buffer]);
   })).finally(() => { quranModel.busy = false; });
   quranModel.chain = run.catch(() => {});
   return run;
@@ -4909,6 +4911,16 @@ class QuranModelRecognition {
     this.selfSustaining = true;
     this.onresult = this.onaudiostart = this.onaudioend = this.onerror = this.onend = null;
     this._running = false;
+    // What is being recited - text, or a function returning it - set by the
+    // page that listens, so the model's reading can be checked against it.
+    this.expected = null;
+    // The last result as the model wrote it before that check, and what the
+    // check changed - for the voice window to show beside the transcript.
+    this.lastRaw = ""; this.lastRegions = [];
+  }
+
+  _expected() {
+    try { return typeof this.expected === "function" ? this.expected() : this.expected || ""; } catch (e) { return ""; }
   }
 
   start() {
@@ -5020,7 +5032,7 @@ class QuranModelRecognition {
       this._decodedAt = this._heard;
       samples = this._since(Math.max(this._winStart, this._heard - QM_WINDOW));
     }
-    this._decoding = quranModelDecode(samples)
+    this._decoding = quranModelDecode(samples, this._expected())
       .then((r) => { if (this._running) this._send(r.text || "", r.confidence, false); })
       .catch(() => {})
       .finally(() => { this._decoding = null; if (this._phrase) this._tick(); });
@@ -5048,7 +5060,9 @@ class QuranModelRecognition {
       if (this._decoding) await this._decoding;
       if (this._speech >= QM_MIN_SPEECH) {
         const from = full ? 0 : Math.max(this._winStart, this._heard - QM_WINDOW);
-        const r = await quranModelDecode(this._since(from));
+        const r = await quranModelDecode(this._since(from), this._expected());
+        this.lastRaw = r.raw || r.text || "";
+        this.lastRegions = r.regions || [];
         this._send(r.text || "", r.confidence, true);
       } else if (this._text) {
         this._send(this._text, 0, true);
@@ -5186,6 +5200,7 @@ function openVoiceModalRecognition() {
   dropVoiceModalRecognition();
   voiceModalWatchdog = watchdog;
   const recognition = createVoiceRecognitionInstance();
+  recognition.expected = () => voiceModalCorrectText;
   voiceModalRecognition = recognition;
   voiceModalWaking = true;
   voiceModalLastEventAt = Date.now();
@@ -9377,6 +9392,9 @@ const RECITE_SILENT_TIMEOUT = 15000;
 function openReciteRecognition() {
   dropReciteRecognition();
   const recognition = createVoiceRecognitionInstance();
+  // The words just behind where the reciter stands and a stretch ahead: a
+  // live window holds a few seconds, and this is where they are.
+  recognition.expected = () => reciteFlat.slice(Math.max(0, recitePointer - 12), recitePointer + 40).map((f) => f.w).join(" ");
   reciteRecognition = recognition;
   reciteWaking = true;
   reciteLastEventAt = Date.now();
