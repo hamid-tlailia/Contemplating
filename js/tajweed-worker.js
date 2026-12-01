@@ -20,6 +20,10 @@
 // instead; through a phone's band the same. In the browser, as the app runs
 // it: 0 of 442 vowels flagged wrongly, 50 of 52 changed ones caught, and the
 // fit of the right ayah at most 0.17 against 0.96 at least for another one.
+// A vowel left out (the letter said with a sukun) is put to the audio too:
+// 27 of 27 caught, no false alarm added. And an ayah can be found inside a
+// stretch that also holds the end of the ayah before and the start of the
+// next (freeEnds) - as «سمِّع على الصفحة» hears it - with no false alarm.
 //
 // Messages in:  { type: "load" }
 //               | { type: "check", id, samples: Float32Array, cuts: [sample], script, words: [[s, e]], ends: [word], judge: [word], optional }
@@ -33,6 +37,7 @@ const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/di
 const MODEL_URL = "https://huggingface.co/Hisnlabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
 const CACHE = "tadabbur-tajweed-model-v1";
 const HARAKAT_TAU = 8;
+const HARAKAT_TAU_DROP = 8, DROP_MARGIN = 3;
 
 importScripts(`${ORT_BASE}ort.wasm.min.js`);
 ort.env.wasm.wasmPaths = ORT_BASE;
@@ -142,6 +147,47 @@ function ctc(lp, V, t0, t1, seq) {
   return S > 1 ? lse(a[S - 1], a[S - 2]) : a[0];
 }
 // The best path of seq over all T frames: the state of each frame.
+// freeEnds: the audio may hold something else before and after the script
+// (the end of the ayah before, the start of the next): frames there are
+// spent outside it (state -1 before, -2 after), at the model's own best,
+// and the fit is measured on the frames spent on the script alone.
+function viterbiFree(lp, V, T, seq, fb) {
+  const S = 2 * seq.length + 1, N = S + 2, PRE = 0, POST = S + 1;
+  const lab = (s) => (s & 1 ? seq[s >> 1] : 0);
+  const back = new Uint8Array(T * N);
+  let a = new Float64Array(N).fill(LOG0), b = new Float64Array(N);
+  a[PRE] = fb[0]; a[1] = lp[0]; if (S > 1) a[2] = lp[lab(1)];
+  for (let t = 1; t < T; t++) {
+    b[PRE] = a[PRE] + fb[t]; back[t * N + PRE] = 0;
+    for (let s = 0; s < S; s++) {
+      const i = s + 1;
+      let v = a[i], from = 0;
+      if (s > 0 && a[i - 1] > v) { v = a[i - 1]; from = 1; }
+      if (s > 1 && lab(s) !== 0 && lab(s) !== lab(s - 2) && a[i - 2] > v) { v = a[i - 2]; from = 2; }
+      if (s <= 1 && a[PRE] > v) { v = a[PRE]; from = 3; }
+      b[i] = v + lp[t * V + lab(s)]; back[t * N + i] = from;
+    }
+    let v = a[POST], from = 0;
+    if (a[S] > v) { v = a[S]; from = 1; }
+    if (S > 1 && a[S - 1] > v) { v = a[S - 1]; from = 2; }
+    b[POST] = v + fb[t]; back[t * N + POST] = from;
+    [a, b] = [b, a];
+  }
+  let i = POST;
+  if (a[S] > a[i]) i = S;
+  if (S > 1 && a[S - 1] > a[i]) i = S - 1;
+  const state = new Int32Array(T);
+  let score = 0, frames = 0, freeSum = 0;
+  for (let t = T - 1; t >= 0; t--) {
+    state[t] = i === PRE ? -1 : i === POST ? -2 : i - 1;
+    if (i !== PRE && i !== POST) { score += lp[t * V + lab(i - 1)]; freeSum += fb[t]; frames++; }
+    const f = back[t * N + i];
+    if (i === PRE) i = PRE;
+    else if (i === POST) i = f === 0 ? POST : f === 1 ? S : S - 1;
+    else i = f === 3 ? PRE : i - f;
+  }
+  return { score, state, fit: frames ? (freeSum - score) / frames : Infinity, frames };
+}
 function viterbi(lp, V, T, seq) {
   const S = 2 * seq.length + 1;
   const lab = (s) => (s & 1 ? seq[s >> 1] : 0);
@@ -167,19 +213,24 @@ function viterbi(lp, V, T, seq) {
 // model could find with no script at all: near 0 when the audio is this
 // text, well above when it is not.
 const FIT_MAX = 0.35;
-function check({ lp, T, V }, script, words, ends, judge, optional = 0) {
+function check({ lp, T, V }, script, words, ends, judge, optional = 0, freeEnds = false) {
   let seq = [...script].map((c) => ID.get(c));
   if (seq.some((x) => !x)) throw new Error("رمزٌ لا يعرفه النموذج");
-  if (T * (2 * seq.length + 1) > 40e6) return { flags: [], judged: 0, pauses: [], fit: null, skipped: "long" };
-  let free = 0; for (let t = 0; t < T; t++) { let m = LOG0; for (let v = 0; v < V; v++) if (lp[t * V + v] > m) m = lp[t * V + v]; free += m; }
-  let { score, state } = viterbi(lp, V, T, seq);
-  let fit = (free - score) / Math.max(1, T), offset = 0;
+  if (T * (2 * seq.length + 3) > 40e6) return { flags: [], judged: 0, pauses: [], fit: null, skipped: "long" };
+  const fb = new Float64Array(T);
+  let free = 0; for (let t = 0; t < T; t++) { let m = LOG0; for (let v = 0; v < V; v++) if (lp[t * V + v] > m) m = lp[t * V + v]; fb[t] = m; free += m; }
+  const align = (q) => {
+    if (freeEnds) return viterbiFree(lp, V, T, q, fb);
+    const r = viterbi(lp, V, T, q);
+    return { ...r, fit: (free - r.score) / Math.max(1, T) };
+  };
+  let { score, state, fit } = align(seq), offset = 0;
   // The first `optional` words may not have been said at all (a basmala the
   // text shows and the reciter may leave out): whichever fits the audio.
   if (optional > 0 && optional < words.length && words[optional][0] > 0) {
     const cut = words[optional][0];
-    const alt = viterbi(lp, V, T, seq.slice(cut));
-    const altFit = (free - alt.score) / Math.max(1, T);
+    const alt = align(seq.slice(cut));
+    const altFit = alt.fit;
     if (altFit < fit) {
       fit = altFit; score = alt.score; state = alt.state; seq = seq.slice(cut); script = script.slice(cut); offset = cut;
       words = words.map(([s, e], i) => (i < optional || s < 0 ? [-1, -1] : [s - cut, e - cut]));
@@ -193,7 +244,7 @@ function check({ lp, T, V }, script, words, ends, judge, optional = 0) {
   const owner = new Int32Array(script.length).fill(-1);
   words.forEach(([s, e], w) => { for (let p = s; p < e; p++) owner[p] = w; });
   for (let t = 0; t < T; t++) {
-    if (!(state[t] & 1)) continue;
+    if (state[t] < 0 || !(state[t] & 1)) continue;
     const w = owner[state[t] >> 1];
     if (w < 0) continue;
     if (first[w] < 0) first[w] = t; last[w] = t;
@@ -238,7 +289,19 @@ function check({ lp, T, V }, script, words, ends, judge, optional = 0) {
         const d = ctc(lp, V, t0, t1, alt) - base;
         if (d > llr) { llr = d; best = v; }
       }
-      if (llr > HARAKAT_TAU) flags.push({ word: w, pos: p + offset, want, heard: best, llr: Math.round(llr * 10) / 10, ctx: script.slice(Math.max(0, p - 2), p + 1) });
+      // Or no vowel at all: the letter said with a sukun (عِلْمَ read عِلْمْ).
+      // Not on a vowel the script repeats as a long one's first count.
+      let dropped = -Infinity;
+      if (script[p + 1] !== "ا" && script[p + 1] !== "ۥ" && script[p + 1] !== "ۦ") {
+        const alt = local.slice(); alt.splice(p - ps, 1);
+        dropped = ctc(lp, V, t0, t1, alt) - base;
+      }
+      const ctx = script.slice(Math.max(0, p - 2), p + 1);
+      // A wrong vowel put in place of the right one also fits a little better
+      // without either: the vowel is called dropped only when that is clearly
+      // the better reading of the two.
+      if (dropped > HARAKAT_TAU_DROP && dropped > llr + DROP_MARGIN) flags.push({ word: w, pos: p + offset, want, heard: "", llr: Math.round(dropped * 10) / 10, ctx });
+      else if (llr > HARAKAT_TAU) flags.push({ word: w, pos: p + offset, want, heard: best, llr: Math.round(llr * 10) / 10, ctx });
     }
   }
   return { flags, judged, pauses, fit: Math.round(fit * 1000) / 1000 };
@@ -279,7 +342,7 @@ onmessage = async (e) => {
       const t0 = performance.now();
       const heard = await hearAll(msg.samples, msg.cuts && msg.cuts.length > 1 ? msg.cuts : [0, msg.samples.length]);
       const t1 = performance.now();
-      const r = heard.T ? check(heard, msg.script, msg.words, msg.ends || [], msg.judge || msg.words.map((_, i) => i), msg.optional || 0) : { flags: [], judged: 0, pauses: [], fit: null };
+      const r = heard.T ? check(heard, msg.script, msg.words, msg.ends || [], msg.judge || msg.words.map((_, i) => i), msg.optional || 0, !!msg.freeEnds) : { flags: [], judged: 0, pauses: [], fit: null };
       postMessage({ type: "result", id: msg.id, ...r, frames: heard.T, ms: { hear: Math.round(t1 - t0), check: Math.round(performance.now() - t1) } });
     } else if (msg.type === "logprobs") {
       // For the tests: the model's frames for one stretch, as the check sees them.

@@ -8,7 +8,8 @@
 //
 // The app's optional recognition engine (see QuranModelRecognition in app.js).
 //
-// Messages in:  { type: "load" } | { type: "decode", id, samples: Float32Array, expected?: ayah text }
+// Messages in:  { type: "load" } | { type: "decode", id, samples: Float32Array, expected?: ayah text, live?: true }
+//               (live: a stretch still being recited - see guided's edges)
 // Messages out: { type: "progress", loaded, total } | { type: "ready", ms, cached }
 //               | { type: "result", id, text, raw, regions, confidence, words: [{ text, start, end }], ms: { feat, infer }, frames }
 //               (text: guided by `expected` when it was given; raw: what was heard, unguided)
@@ -130,6 +131,18 @@ const TOKENS = ["", "ء", "ا", "ب", "ت", "ث", "ج", "ح", "خ", "د", "ذ", 
 // ayah itself on one side, the same recitations against an ayah with a word
 // changed, dropped or added on the other.
 const GUIDE_TAU = 0.55;
+const EDGE_SIMILARITY = 0.6;
+function letterSimilarity(a, b) {
+  const n = a.length, m = b.length;
+  if (!n || !m) return 0;
+  let prev = Array.from({ length: m + 1 }, (_, j) => j), cur = new Array(m + 1);
+  for (let i = 1; i <= n; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= m; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    [prev, cur] = [cur, prev];
+  }
+  return 1 - prev[m] / Math.max(n, m);
+}
 const FOLD = { "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ٲ": "ا", "ٳ": "ا", "ى": "ي", "ئ": "ي", "ے": "ي", "ی": "ي", "ؤ": "و", "ة": "ه", "ک": "ك" };
 const TOKEN_OF = new Map(TOKENS_LIST().map((t, i) => [t, i]));
 function TOKENS_LIST() { return ["", "ء", "ا", "ب", "ت", "ث", "ج", "ح", "خ", "د", "ذ", "ر", "ز", "س", "ش", "ص", "ض", "ط", "ظ", "ع", "غ", "ف", "ق", "ك", "ل", "م", "ن", "ه", "و", "ي", " "]; }
@@ -246,7 +259,12 @@ function differences(heard, ayah) {
 
 // The heard words, with every difference from the ayah that the audio itself
 // supports turned back into the ayah's words.
-function guided(lp, V, len, heard, ayahText, tau = GUIDE_TAU) {
+// edges: false for a stretch still being recited (the live windows): there
+// a word at either end is half-heard - cut by the window, or not finished
+// yet - and the ayah would finish it, or put one of its own words in place
+// of a fragment, ahead of the reciter. Only a word with heard words on both
+// sides is asked about then.
+function guided(lp, V, len, heard, ayahText, tau = GUIDE_TAU, edges = true) {
   const ayah = modelWords(ayahText);
   if (!ayah.length || !heard.length) return { words: heard, regions: [] };
   const regions = [];
@@ -255,6 +273,16 @@ function guided(lp, V, len, heard, ayahText, tau = GUIDE_TAU) {
   for (const run of differences(heard, ayah)) {
     if (!run.e.length) continue;           // only extra words: nothing of the ayah to ask about
     if (!run.h.length && (run.prev < 0 || run.next < 0)) continue; // ayah words outside what was heard
+    if (!edges && (run.prev < 0 || run.next < 0)) continue;
+    // Nothing heard right on either side: no place in the ayah to measure it
+    // against - «الم», a breath's first sound, came out as «الضالين».
+    if (run.prev < 0 && run.next < 0) continue;
+    // At an edge, the ayah's words have to be close to what was heard, letter
+    // for letter: a half-heard «نو» is «نوم», but «الرح يم» - one word the
+    // model heard in two - is not «الرحيم الحمد», the next ayah's first word
+    // written before it was said.
+    if ((run.prev < 0 || run.next < 0) && run.h.length &&
+        letterSimilarity(run.h.map((k) => heard[k].text).join(""), run.e.map((k) => ayah[k]).join("")) < EDGE_SIMILARITY) continue;
     const a = run.prev >= 0 ? heard[run.prev].end : 0;
     const b = run.next >= 0 ? heard[run.next].start : len;
     if (b - a < 2) { regions.push({ expected: run.e.map((k) => ayah[k]).join(" "), heard: "", gap: Infinity, accepted: false }); continue; }
@@ -352,7 +380,7 @@ onmessage = async (e) => {
       const raw = words.map((w) => w.text).join(" ");
       // Guided by the ayah when the app says which it is (frames still).
       let final = words, regions = [];
-      if (msg.expected) ({ words: final, regions } = guided(lp.data, V, len, words, msg.expected, msg.tau == null ? GUIDE_TAU : msg.tau));
+      if (msg.expected) ({ words: final, regions } = guided(lp.data, V, len, words, msg.expected, msg.tau == null ? GUIDE_TAU : msg.tau, !msg.live));
       for (const w of final) { w.start = Math.round(w.start * perFrame); w.end = Math.round(w.end * perFrame); }
       postMessage({ type: "result", id: msg.id, text: final.map((w) => w.text).join(" "), raw, regions, words: final, frames,
         confidence: letters ? sure / letters : 0,

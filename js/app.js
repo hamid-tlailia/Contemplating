@@ -1408,6 +1408,11 @@ function arabicWordVariants(word, spokenElision = false) {
   // reads ﴿يُؤْمِنُونَ﴾ as «يومنون» and ﴿أُو۟لَٰٓئِكَ﴾ as «اوليك» - it was trained to.
   // Listening only: typed, the seat is spelling, and spelling is the test.
   if (spokenElision) axes.push((w) => [w, w.replace(/\u0624/g, "\u0648").replace(/\u0626/g, "\u064A")]);
+  // A hamzat al-wasl (ٱ) is not said when the reading runs on into it, and a
+  // listening window that opens mid-word hears the word from its second
+  // letter: ﴿ٱلنَّاسِ﴾ held long, and the window after the hold hears «لناس».
+  // Listening only, and only that first letter.
+  if (spokenElision) axes.push((w) => [w, w.replace(/^\u0671/, "")]);
   let forms = [merged];
   // Deduplicated at every step: an axis that doesn't apply returns the form
   // unchanged, and without this each of them would double the list anyway -
@@ -4898,12 +4903,12 @@ function preloadQuranModel() {
 // One decode at a time - the model runs one - in the order asked. Given the
 // text being recited, the model's reading is checked against it (see "guided
 // by the ayah" in js/quran-asr-worker.js).
-function quranModelDecode(samples, expected, tau) {
+function quranModelDecode(samples, expected, tau, live = false) {
   const run = quranModel.chain.then(() => new Promise((resolve, reject) => {
     const id = quranModel.nextId++;
     quranModel.busy = true;
     quranModel.waiting.set(id, { resolve, reject });
-    quranModel.worker.postMessage({ type: "decode", id, samples, expected: expected || "", tau }, [samples.buffer]);
+    quranModel.worker.postMessage({ type: "decode", id, samples, expected: expected || "", tau, live }, [samples.buffer]);
   })).finally(() => { quranModel.busy = false; });
   quranModel.chain = run.catch(() => {});
   return run;
@@ -4971,8 +4976,11 @@ async function quranModelDecodeLong(x, expected) {
 const harakatModel = { worker: null, state: "idle", loading: null, progress: 0, listeners: new Set(), chain: Promise.resolve(), nextId: 1, waiting: new Map() };
 function onHarakatModelChange(fn) { harakatModel.listeners.add(fn); return () => harakatModel.listeners.delete(fn); }
 function harakatModelNotify() { harakatModel.listeners.forEach((fn) => { try { fn(harakatModel); } catch (e) { /* its own problem */ } }); }
+// On unless turned off: with the Quran model, the vowels are part of what
+// listening to a recitation means. It only ever warns.
+function harakatOn() { return state.harakatCheck !== false; }
 function harakatChosen() {
-  return !!state.harakatCheck && voiceEngine() === "model" && quranModelSupported() && harakatModel.state !== "failed";
+  return harakatOn() && voiceEngine() === "model" && quranModelSupported() && harakatModel.state !== "failed";
 }
 function loadHarakatModel() {
   if (harakatModel.state === "ready") return Promise.resolve();
@@ -5021,7 +5029,7 @@ function renderHarakatField() {
   if (field) field.classList.toggle("hidden", !(quranModelSupported() && voiceEngine() === "model"));
   if (!note) return;
   const s = harakatModel.state;
-  note.textContent = !state.harakatCheck
+  note.textContent = !harakatOn()
     ? "بعد تسميعٍ كلماته صحيحة: أين قرأتَ فتحةً بدل ضمّة أو كسرة، وما أشبه. لا يغيّر الدرجة."
     : s === "ready" ? "✓ جاهز — يعمل على هاتفك بعد كلّ تسميعٍ كلماته صحيحة. لا يغيّر الدرجة."
     : s === "loading" ? `يُنزَّل… ${Math.round(harakatModel.progress * 100)}٪ (نحو ٢٣ ميغابايت، مرّةً واحدة)`
@@ -5029,7 +5037,7 @@ function renderHarakatField() {
     : "يُنزَّل مرّةً واحدة (نحو ٢٣ ميغابايت) عند أوّل تسميع.";
 }
 function preloadHarakatModel() {
-  if (!harakatChosen()) return;
+  if (state.harakatCheck !== true || !harakatChosen()) return;
   const go = () => loadHarakatModel().catch(() => {});
   if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 8000 }); else setTimeout(go, 5000);
 }
@@ -5048,7 +5056,7 @@ function loadPhonetic(surah) {
 // The vowels of a recording of ayah `ref.ayah` of `ref.surah` from its word
 // `ref.from` to the end: [{ word, want, heard, letter, llr }], word counted
 // from ref.from. null when it cannot be judged here.
-async function checkHarakat(samples, ref) {
+async function checkHarakat(samples, ref, { freeEnds = false } = {}) {
   if (!ref || !samples || samples.length < QM_RATE) return null;
   await loadHarakatModel();
   const data = await loadPhonetic(ref.surah);
@@ -5080,7 +5088,7 @@ async function checkHarakat(samples, ref) {
   if (lead === 4 && from === 0 && ref.surah !== 1) ends.push(3);
   const copy = samples.slice();
   const basmala = lead === 4 && from === 0 && ref.surah !== 1;
-  const r = await harakatCall({ type: "check", samples: copy, cuts: quranModelPieces(copy), script: sub, words, ends, judge, optional: basmala ? 4 : 0 }, [copy.buffer]);
+  const r = await harakatCall({ type: "check", samples: copy, cuts: quranModelPieces(copy), script: sub, words, ends, judge, optional: basmala ? 4 : 0, freeEnds }, [copy.buffer]);
   // The letter a vowel sits on: the last letter before it in the script.
   const letterOf = (ctx) => { for (let i = ctx.length - 2; i >= 0; i--) if (/[ء-ي]/.test(ctx[i])) return ctx[i]; return ""; };
   return { flags: (r.flags || []).map((f) => ({ ...f, letter: letterOf(f.ctx || "") })), judged: r.judged, fit: r.fit, skipped: r.skipped || null };
@@ -5094,7 +5102,13 @@ async function checkHarakat(samples, ref) {
 //                   model writes is the interim result. It guides - the
 //                   alignment takes a window that repeats what it already
 //                   placed as the repeat it is, the way it takes the browser
-//                   engine re-sending a breath.
+//                   engine re-sending a breath. Nothing is written ahead of
+//                   the reciter: a word only once the audio has gone on past
+//                   it (QM_SETTLE), the ayah never finishing a word at the
+//                   window's edges, a breath never heard as words
+//                   (QM_MIN_BREATH). When a breath ends, the phrase is
+//                   decoded once more whole, a moment later (QM_TAIL).
+//                   Measured in tests/model-sync.test.js.
 //   at the end      for the voice window's check, the whole recitation is
 //                   decoded again (finish({ full: true })), in pieces cut at
 //                   its own pauses (quranModelDecodeLong), and that is the
@@ -5104,9 +5118,25 @@ const QM_FRAME = 480;                 // 30 ms, for telling speech from silence
 const QM_PAUSE = 0.45 * QM_RATE;
 const QM_PREROLL = 0.3 * QM_RATE;
 const QM_MIN_SPEECH = 0.25 * QM_RATE;
+const QM_MIN_BREATH = 0.4 * QM_RATE;  // speech since a breath before it is heard as words
+const QM_TAIL = 0.5 * QM_RATE;        // how long after a pause the phrase it ends is decoded
+const QM_REBREATH = 0.9 * QM_RATE;    // silence before speech that starts a new live window
 const QM_WINDOW = 8 * QM_RATE;
 const QM_KEEP = 240 * QM_RATE;        // the longest recitation kept for the one-pass check
 const QM_TICK = 700;
+// A word is written once the audio has gone on past it. The model has learnt
+// the ayahs, and at the end of a window still being recited it finishes them:
+// «غير المغضوب عليهم» heard, and «ولا الضالين» written after it, squeezed
+// into the window's last half second, before the reciter has said them. A
+// word really said ends before that. So, mid-breath, the words that end in
+// the window's last QM_SETTLE are left for the next window to confirm - a
+// word later, by a fraction of a second, and never ahead of the reciter.
+const QM_SETTLE = 0.55 * QM_RATE;
+// A phrase that has ended was heard to its end, and is taken whole.
+function qmHeardSoFar(r, n, ended) {
+  if (ended || !r.words) return r.text || "";
+  return r.words.filter((w) => w.end <= n - QM_SETTLE).map((w) => w.text).join(" ");
+}
 const QM_CAPTURE = "class C extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('tadabbur-capture',C)";
 
 class QuranModelRecognition {
@@ -5137,6 +5167,9 @@ class QuranModelRecognition {
     this._heard = 0;                        // samples heard in all
     this._speech = 0;                       // how much of it was speech
     this._lastSpeech = -Infinity; this._inSpeech = false; this._floor = null;
+    this._breath = 0;                       // speech since the last breath
+    this._pendingStart = null;              // a breath begun, not yet long enough to be words
+    this._realEnd = null;                   // where the last breath that was words was last heard
     this._winStart = 0;                     // where the live window may begin: the last breath
     this._decodedAt = -1;
     this._phrase = null;                    // a phrase ended by a breath, to decode once more whole
@@ -5193,11 +5226,28 @@ class QuranModelRecognition {
     // The room's own level, followed quickly downward and slowly upward.
     this._floor = this._floor == null ? rms : rms < this._floor ? this._floor * 0.7 + rms * 0.3 : this._floor * 0.998 + rms * 0.002;
     this._chunks.push(f); this._len += f.length; this._heard += f.length;
+    if (this._phrase && this._phrase.to == null && this._heard >= this._phrase.due) { this._phrase.to = this._heard; this._tick(); }
     while (this._len > QM_KEEP) { const c = this._chunks.shift(); this._len -= c.length; this._dropped += c.length; }
     if (rms > Math.max(0.006, this._floor * 2.5)) {
       // Speech after a breath: the live window starts here, a moment before it.
-      if (!this._inSpeech && this._heard - this._lastSpeech > QM_PAUSE) this._winStart = Math.max(0, this._heard - QM_PREROLL);
+      // Speech after a breath: the live window will start here, a moment
+      // before it - once there is enough of it to be words. Until then it
+      // belongs to the breath before: the quiet end of a long word, «يم» of
+      // ﴿ٱلرَّحِيمِ﴾ through a phone, is not a phrase of its own.
+      // A dip shorter than a real breath - inside a long madd, at a shadda -
+      // goes on with the same window: a new one there opens mid-word, and the
+      // model hears «فثت» for ﴿ٱلنَّفَّٰثَٰتِ﴾.
+      if (!this._inSpeech && this._heard - this._lastSpeech > QM_REBREATH) {
+        this._pendingStart = Math.max(0, this._heard - QM_PREROLL); this._breath = 0;
+        // A phrase still waiting for its tail ends where this one begins.
+        if (this._phrase && this._phrase.to == null) { this._phrase.to = Math.max(this._phrase.from, this._pendingStart); this._tick(); }
+      }
       this._speech += f.length;
+      this._breath += f.length;
+      if (this._breath >= QM_MIN_BREATH) {
+        if (this._pendingStart != null) { this._winStart = this._pendingStart; this._pendingStart = null; }
+        this._realEnd = this._heard;
+      }
       this._lastSpeech = this._heard;
       this._inSpeech = true;
     } else if (this._inSpeech && this._heard - this._lastSpeech > QM_PAUSE) {
@@ -5205,8 +5255,19 @@ class QuranModelRecognition {
       // window was taken while its final word was still being said, and the
       // next one will start after it.
       this._inSpeech = false;
-      this._phrase = { from: Math.max(this._winStart, this._heard - QM_WINDOW), to: this._heard };
-      this._tick();
+      // A breath drawn, a cough, a click: too little sound to be a phrase.
+      // The model, given near-silence, fills it with an ayah it knows - «رب
+      // العلمين» out of the breath between the basmala and al-Fatiha's second
+      // ayah, and the page leapt to its end.
+      // So a breath too short to be words is heard with the one before it,
+      // and only words that begin in that one's speech are kept from it.
+      if (this._realEnd == null) return;
+      // Decoded a moment after the pause, not at it: the quiet end of a long
+      // word - «يم» of ﴿ٱلرَّحِيمِ﴾, held, through a phone - can sit under the
+      // level that tells speech from silence, and the phrase taken at the
+      // pause cut it off.
+      const from = Math.max(this._winStart, this._heard - QM_WINDOW);
+      this._phrase = { from, to: null, due: this._heard + QM_TAIL };
     }
   }
 
@@ -5227,19 +5288,24 @@ class QuranModelRecognition {
 
   _tick() {
     if (!this._running || this._decoding || this._speech < QM_MIN_SPEECH) return;
-    let samples;
-    if (this._phrase) {
+    let samples, ended = false;
+    if (this._phrase && this._phrase.to != null) {
       // A phrase a breath has just ended comes first, and is never skipped.
       samples = this._since(this._phrase.from, this._phrase.to);
       this._phrase = null;
+      ended = true;
     } else {
-      // Nothing new said since the last decode: nothing to do.
-      if (this._lastSpeech <= this._decodedAt) return;
+      // Nothing new said since the last decode, or too little said yet since
+      // the last breath to be words rather than the breath itself.
+      if (this._lastSpeech <= this._decodedAt || this._breath < QM_MIN_BREATH) return;
       this._decodedAt = this._heard;
       samples = this._since(Math.max(this._winStart, this._heard - QM_WINDOW));
     }
-    this._decoding = quranModelDecode(samples, this._expected())
-      .then((r) => { if (this._running) this._send(r.text || "", r.confidence, false); })
+    const n = samples.length;
+    // A breath that has ended was heard whole: the ayah may guide its
+    // edges too (a last word half-heard before the pause, «نو» for «نوم»).
+    this._decoding = quranModelDecode(samples, this._expected(), undefined, !ended)
+      .then((r) => { if (this._running) this._send(qmHeardSoFar(r, n, ended), r.confidence, false); })
       .catch(() => {})
       .finally(() => { this._decoding = null; if (this._phrase) this._tick(); });
   }
@@ -5805,7 +5871,7 @@ function showVoiceHarakat(scoreArea, pending) {
     const spans = scoreArea.querySelectorAll(".vr-text .vr-word");
     const items = r.flags.map((f) => {
       if (spans[f.word]) spans[f.word].classList.add("harakat");
-      return `<li><b>${words[f.word] || ""}</b> — سُمِعَت «${f.letter}${f.heard}» (${VOWEL_NAME[f.heard]})، والصواب «${f.letter}${f.want}» (${VOWEL_NAME[f.want]})</li>`;
+      return `<li><b>${words[f.word] || ""}</b> — ${harakatNote(f)}</li>`;
     });
     box.innerHTML = `<p class="vr-harakat-title">تنبيه الحركات <small class="muted">(تجريبي — لا يغيّر الدرجة)</small></p><ul>${items.join("")}</ul>`;
     return r.flags;
@@ -8112,6 +8178,12 @@ let reciteStumbles = new Set();
 // Words the reciter asked to see. Kept apart from the stumbles: a word he was
 // shown and then said is not a word he passed over.
 let recitePeeked = new Set();
+// The harakat check, ayah by ayah as each is finished (see
+// checkReciteHarakat): the words a vowel was heard wrong in, and what was heard.
+let reciteHarakatAt = new Set();
+let reciteHarakat = [];
+let reciteHarakatSeen = new Set();
+let reciteAyahDoneAt = [];
 // What the last alert said, so the same thing is not re-announced on every
 // result while someone is still off the page.
 let reciteAlertKey = "";
@@ -8298,6 +8370,10 @@ function closeReciteSession() {
   recitePointer = 0;
   reciteStumbles = new Set();
   recitePeeked = new Set();
+  reciteHarakatAt = new Set();
+  reciteHarakat = [];
+  reciteHarakatSeen = new Set();
+  reciteAyahDoneAt = [];
   clearReciteAlert();
 }
 
@@ -8448,6 +8524,10 @@ function startRecitePage(opts) {
   recitePointer = 0;
   reciteStumbles = new Set();
   recitePeeked = new Set();
+  reciteHarakatAt = new Set();
+  reciteHarakat = [];
+  reciteHarakatSeen = new Set();
+  reciteAyahDoneAt = [];
   clearReciteAlert();
   reciteStream = newAlignStream({ textWords: textWordSet(reciteFlat.map((f) => f.w)) });
 
@@ -9006,10 +9086,11 @@ function paintSlot(idx) {
   // pointer has gone by, too: a word he asked to see and then did not say
   // stays visible, because seeing it is what he asked for.
   const peek = recitePeeked.has(idx);
-  const key = peek ? `${st}~peek` : st;
+  const vowel = reciteHarakatAt.has(idx);
+  const key = `${st}${peek ? "~peek" : ""}${vowel ? "~harakat" : ""}`;
   if (el.dataset.state === key) return;
   el.dataset.state = key;
-  el.className = `recite-slot recite-${st}${peek ? " recite-peek" : ""}`;
+  el.className = `recite-slot recite-${st}${peek ? " recite-peek" : ""}${vowel ? " recite-harakat" : ""}`;
 }
 
 // Uncovers one word. What may be uncovered is bounded by the ayah the reciter
@@ -9260,9 +9341,17 @@ function placeRecitedWords(st, words, i) {
     // written off as skipped. Before doing that, look behind: if as much of
     // what was said fits where the reciter already is, he is repeating
     // himself rather than leaping ahead, and nothing should be marked.
+    //
+    // And what was said goes on from the pointer, not only up to it: «ومن
+    // شر» with «ومن» behind and «شر» at the pointer is two words where the
+    // reciter is, and two words of the next ayah, «ومن شر» again - al-Falaq
+    // says it four times. The run in place counts all of it, and a tie stays.
     if (ahead > 0) {
       const echo = reciteEchoRun(st, words, i);
-      if (echo && echo.used >= reciteRunLength(st.flat, words, i, idx)) return takeReciteEcho(st, echo);
+      if (echo) {
+        const inPlace = echo.used + (i + echo.used < words.length ? reciteRunLength(st.flat, words, i + echo.used, st.pointer) : 0);
+        if (inPlace >= reciteRunLength(st.flat, words, i, idx)) return takeReciteEcho(st, echo);
+      }
     }
     advanceRecitePointer(st, idx, span, words, i);
     return used;
@@ -9496,6 +9585,7 @@ function feedReciteSession(interimText) {
   alignLiveResult(st, reciteStream, interimText);
   recitePointer = st.pointer;
   judgeRecitation(st);
+  checkReciteHarakat();
   paintRecitePage();
   if (recitePointer >= reciteFlat.length) finishRecitePage();
 }
@@ -9786,6 +9876,74 @@ function stopReciteListening() {
 }
 
 // What the page produced: not a mark, a list of places to go back to.
+// Each ayah, once the pointer is past its last word with none of them passed
+// over, is listened to once more for its vowels - in what the Quran model has
+// kept of the recording: from a little before the ayah before it was done to
+// now. The edges of that hold the end of the ayah before and the start of the
+// next; the check finds the ayah inside it (freeEnds).
+function checkReciteHarakat() {
+  const rec = reciteRecognition;
+  if (!harakatChosen() || !rec || typeof rec._since !== "function") return;
+  for (let ai = 0; ai < recitePlan.length; ai++) {
+    const end = ai + 1 < reciteAyahStart.length ? reciteAyahStart[ai + 1] : reciteFlat.length;
+    if (recitePointer < end) break;
+    if (reciteHarakatSeen.has(ai)) continue;
+    reciteHarakatSeen.add(ai);
+    reciteAyahDoneAt[ai] = { rec, at: rec._heard };
+    let passed = false;
+    for (let k = reciteAyahStart[ai]; k < end; k++) if (reciteStumbles.has(k)) passed = true;
+    if (passed) continue;
+    const before = reciteAyahDoneAt[ai - 1];
+    const from = before && before.rec === rec ? Math.max(0, before.at - 3 * QM_RATE) : 0;
+    const samples = rec._since(from, rec._heard);
+    const a = recitePlan[ai];
+    checkHarakat(samples, { surah: a.surah, ayah: a.ayah }, { freeEnds: true })
+      .then((r) => showReciteHarakat(ai, r))
+      .catch(() => {});
+  }
+}
+
+function showReciteHarakat(ai, r) {
+  if (!r || !r.flags.length || !recitePlan[ai]) return;
+  for (const f of r.flags) {
+    const idx = reciteAyahStart[ai] + f.word;
+    if (!reciteFlat[idx]) continue;
+    reciteHarakatAt.add(idx);
+    reciteHarakat.push({ ai, idx, ...f });
+    const el = reciteSlotEls[idx];
+    if (el) el.title = harakatNote(f);
+    paintSlot(idx);
+  }
+  const box = document.getElementById("recite-summary");
+  if (box && !box.classList.contains("hidden")) renderReciteHarakatSummary();
+}
+
+// One vowel, said in words: what was heard on the letter, and what is written.
+function harakatNote(f) {
+  const want = `«${f.letter}${f.want}» (${VOWEL_NAME[f.want]})`;
+  return f.heard ? `سُمِعَت «${f.letter}${f.heard}» (${VOWEL_NAME[f.heard]})، والصواب ${want}`
+    : `سُمِعَت «${f.letter}ْ» ساكنةً، والصواب ${want}`;
+}
+
+function renderReciteHarakatSummary() {
+  const box = document.getElementById("recite-summary");
+  if (!box) return;
+  let el = box.querySelector(".recite-harakat-list");
+  if (!reciteHarakat.length) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "recite-harakat-list";
+    const actions = box.querySelector(".recite-summary-actions");
+    box.insertBefore(el, actions || null);
+  }
+  el.innerHTML = `<p class="recite-harakat-title">تنبيه الحركات <small class="muted">(تجريبي)</small></p>` +
+    reciteHarakat.map((h) => {
+      const a = recitePlan[h.ai];
+      return `<div class="recite-missed-row"><span class="recite-missed-ref">${a.surahName} : ${a.ayah}</span>
+        <span class="recite-harakat-word"><b>${a.words[h.word] || ""}</b> — ${harakatNote(h)}</span></div>`;
+    }).join("");
+}
+
 function finishRecitePage() {
   stopReciteListening();
   // A page seen through to the end has no place left to keep. Next time this
@@ -9848,6 +10006,7 @@ function finishRecitePage() {
   };
   list.forEach((a) => row(a, false));
   peeks.filter((a) => !missedAyahs.has(a.key)).forEach((a) => row(a, true));
+  renderReciteHarakatSummary();
   box.querySelector("#btn-recite-again").addEventListener("click", () => startRecitePage());
   const reviewBtn = box.querySelector("#btn-recite-review");
   if (reviewBtn) {
@@ -12014,13 +12173,13 @@ function initSettingsPanel() {
 
   const harakatInput = document.getElementById("harakat-check");
   if (harakatInput) {
-    harakatInput.checked = !!state.harakatCheck;
+    harakatInput.checked = harakatOn();
     onHarakatModelChange(renderHarakatField);
     renderHarakatField();
     harakatInput.addEventListener("change", () => {
       state.harakatCheck = harakatInput.checked;
       saveState();
-      if (state.harakatCheck) {
+      if (harakatOn()) {
         if (harakatModel.state === "failed") harakatModel.state = "idle";
         loadHarakatModel().catch(() => {});
       }

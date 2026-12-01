@@ -3613,6 +3613,16 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   opacity: .85;
 }
 .recite-peeked-row .recite-missed-words { color: var(--accent); }
+/* A vowel heard wrong in a word recited: the word stays as it was, with the
+   warning's wavy rule under it - a note, not a mistake marked. */
+.recite-harakat .recite-word {
+  text-decoration: underline wavy color-mix(in srgb, var(--warn) 85%, transparent);
+  text-underline-offset: 8px;
+}
+.recite-harakat-list { margin-top: 10px; text-align: start; }
+.recite-harakat-title { margin: 0 0 4px; font-weight: 600; color: color-mix(in srgb, var(--warn) 60%, var(--text)); }
+.recite-harakat-word { font-size: 0.85rem; line-height: 1.8; }
+.recite-harakat-word b { font-family: var(--ayah-font-family, 'Amiri', serif); font-weight: normal; font-size: 1.1rem; }
 .recite-status {
   flex: 1;
   margin: 0;
