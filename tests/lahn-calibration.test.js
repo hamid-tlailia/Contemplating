@@ -21,7 +21,7 @@ const REFS = [[1, 2], [1, 3], [1, 4], [1, 5], [1, 6], [1, 7], [112, 1], [112, 2]
   [114, 2], [114, 4], [103, 2], [103, 3], [67, 2], [2, 255]];
 // QUICK=1: one reciter, four ayahs - to try a change before the full run.
 if (process.env.QUICK) { RECITERS.splice(1); REFS.splice(0, REFS.length, [1, 2], [1, 6], [1, 7], [112, 1]); }
-const KINDS = (process.env.KINDS || "letter,del,shadda,vowelIns,vowel,drop,madd,lengthen").split(",");
+const KINDS = (process.env.KINDS || "letter,letterFar,del,shadda,vowelIns,vowel,drop,madd,lengthen").split(",");
 
 (async () => {
   const browser = await chromium.launch();
@@ -85,6 +85,11 @@ const KINDS = (process.env.KINDS || "letter,del,shadda,vowelIns,vowel,drop,madd,
           if (kind === "letter" && CONF[c] && prev !== c) {
             let q = p; while (script[q + 1] === c) q++;
             const to = pick([...CONF[c]]);
+            out.push([p, q - p + 1, to.repeat(q - p + 1), p, c]);
+          } else if (kind === "letterFar" && isC(c) && prev !== c) {
+            // Any letter not among those it is taken for.
+            let q = p; while (script[q + 1] === c) q++;
+            const to = pick([...CONS].filter((y) => y !== c && !(CONF[c] || "").includes(y) && !(CONF[y] || "").includes(c)));
             out.push([p, q - p + 1, to.repeat(q - p + 1), p, c]);
           } else if (kind === "del" && isC(c) && isV(prev) && prev !== c) {
             const add = pick([..."تكبرنمل"].filter((y) => y !== c));
@@ -154,7 +159,8 @@ const KINDS = (process.env.KINDS || "letter,del,shadda,vowelIns,vowel,drop,madd,
           const here = B.flags.filter((f) => f.pos + lo === pos + shift);
           const at_ = (B.sites || []).filter((f) => f.kind === kind && f.pos + lo === pos + shift);
           K.llrB.push(at_.length ? Math.max(...at_.map((f) => f.llr)) : null);
-          const hit = here.find((f) => f.kind === kind && (heard === "" || f.heard === heard || kind === "shadda" || kind === "madd" || kind === "lengthen"));
+          const same = (f) => f.kind === kind || (kind === "letterFar" && f.kind === "letter");
+          const hit = here.find((f) => same(f) && (heard === "" || f.heard === heard || kind === "shadda" || kind === "madd" || kind === "lengthen"));
           if (hit) { K.any++; if (hit.sure) K.sure++; }
           else { K.missed.push(`${rec.split("_")[0]} ${s}:${a} ${script.slice(Math.max(0, at - 2), at + del + 2)}→${s2.slice(Math.max(0, at - 2), at + ins.length + 2)}${here.length ? ` [${here.map((f) => f.kind).join(",")}]` : ""}`); if (here.length) K.other++; }
           K.extra += B.flags.filter((f) => f !== hit && f.sure).length;

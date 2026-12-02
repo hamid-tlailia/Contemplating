@@ -43,11 +43,12 @@ const CACHE = "tadabbur-tajweed-model-v1";
 // likelihood: how much better the audio fits the ayah with that error in it
 // than as it is written. Measured: tests/model-harakat.test.js.
 const TAU = {
-  letter:   { sure: 9,  maybe: 7 },   // a letter said as another (ص as ز)
+  letter:   { sure: 8,  maybe: 7 },   // a letter said as another it is taken for (ص as ز)
+  letterFar: { sure: 16, maybe: 13 }, // as any other letter (غ as ه); in noise or a phone band, +4 more
   del:      { sure: 10, maybe: 8 },   // a letter left out (كبير read بير)
   shadda:   { sure: 10, maybe: 8 },   // a doubled letter said once
   vowelIns: { sure: 6,  maybe: 3 },   // a sukun given a vowel
-  vowel:    { sure: 8,  maybe: 6 },   // fatha / damma / kasra for another
+  vowel:    { sure: 7,  maybe: 5.5 }, // fatha / damma / kasra for another
   drop:     { sure: 14, maybe: 9 },   // a vowel left out (said with a sukun)
   madd:     { sure: 12, maybe: 8 },   // a long vowel said short
   lengthen: { sure: 25, maybe: 15 },  // a short vowel drawn out long
@@ -60,7 +61,7 @@ const WEAK_DEL = { sure: 20, maybe: 12 };
 // a telephone band or a Bluetooth headset - nothing above 4 kHz - and in
 // noise, the same speech gives false alarms a clean microphone does not.
 // So there it takes more to say anything, and the app says why.
-const NARROW_DB = 32, NARROW_BOOST = { sure: 12, maybe: 6 };
+const NARROW_DB = 41, NARROW_BOOST = { sure: 13, maybe: 6 };
 const NOISY_DB = 11, NOISY_BOOST = { sure: 6, maybe: 3 };
 // A letter said as another one it is easily taken for - the clear error
 // (اللحن الجليّ) of the letters: «الزراط» for ﴿ٱلصِّرَٰطَ﴾, a ض made a د, a ق a ك.
@@ -70,7 +71,7 @@ const NOISY_DB = 11, NOISY_BOOST = { sure: 6, maybe: 3 };
 // of 592 letters flagged that were right, 212 of 217 changed ones caught.
 // Taken for each other both ways: a ص said as ز, and a ز said as ص.
 const CONFUSED = (() => {
-  const pairs = { "ص": "سز", "س": "زث", "ز": "ذظ", "ض": "دظذ", "ظ": "ذ", "ذ": "د", "ط": "تد", "ت": "دث", "ق": "كءغ", "ح": "هخع", "ه": "ء", "خ": "غ", "ع": "ء" };
+  const pairs = { "ص": "سزظ", "س": "زث", "ز": "ذظ", "ض": "دظذ", "ظ": "ذ", "ذ": "د", "ط": "تد", "ت": "دث", "ق": "كءغ", "ح": "هخع", "ه": "ء", "خ": "غ", "ع": "ء" };
   const m = {};
   for (const [a, bs] of Object.entries(pairs)) for (const b of bs) { (m[a] = m[a] || new Set()).add(b); (m[b] = m[b] || new Set()).add(a); }
   return Object.fromEntries(Object.entries(m).map(([k, v]) => [k, [...v].join("")]));
@@ -365,7 +366,8 @@ function check({ lp, T, V, rowTime, loud, band }, script, words, ends, judge, op
     const site = (kind, p, llr, extra) => {
       if (allSites) allSites.push({ kind, word: w, pos: p + offset, llr: Math.round(llr * 10) / 10, letter: script[p] });
       const base = kind === "del" && (script[p] === "ه" || script[p] === "ء") ? WEAK_DEL : TAU[kind];
-      const tau = { sure: base.sure + boost.sure, maybe: base.maybe + boost.maybe };
+      const far = kind === "letterFar" && (boost.sure > 0) ? 4 : 0;
+      const tau = { sure: base.sure + boost.sure + far, maybe: base.maybe + boost.maybe + far };
       if (!(llr > tau.maybe)) return;
       // The letter it is on, and which letter of the word that is (counting
       // the letters said, not the vowels).
@@ -382,15 +384,20 @@ function check({ lp, T, V, rowTime, loud, band }, script, words, ends, judge, op
       if (base === null) base = ctc(lp, V, t0, t1, local);
       const ctx = script.slice(Math.max(0, p - 2), q + 2);
       const run = q - p + 1, inWord = q < e;
-      // Said as a letter it is taken for.
-      if (CONFUSED[want]) {
+      // Said as a letter it is taken for - or as any other letter at all
+      // («ٱلْمَغْضُوبِ» said «المهضوب»), which takes more to be called so.
+      {
         letters++;
-        let best = null, llr = -Infinity;
-        for (const c of CONFUSED[want]) {
+        let best = null, llr = -Infinity, far = null, farLlr = -Infinity;
+        const near = CONFUSED[want] || "";
+        for (const c of CONS) {
+          if (c === want) continue;
           const d = alt((a) => { for (let k = p; k <= q; k++) a[at(k)] = ID.get(c); });
-          if (d > llr) { llr = d; best = c; }
+          if (near.includes(c)) { if (d > llr) { llr = d; best = c; } }
+          else if (d > farLlr) { farLlr = d; far = c; }
         }
-        site("letter", p, llr, { want, heard: best, ctx });
+        if (near) site("letter", p, llr, { want, heard: best, ctx });
+        if (!(near && llr > farLlr)) site("letterFar", p, farLlr, { want, heard: far, ctx });
       }
       if (p >= guard) continue;
       // Left out (a single letter; not the hamza a recitation begins on).
@@ -449,6 +456,14 @@ function check({ lp, T, V, rowTime, loud, band }, script, words, ends, judge, op
       if (p < guard) site("lengthen", p, alt((a) => a.splice(at(p) + 1, 0, ID.get(LONG_OF[want]), ID.get(LONG_OF[want]))), { want, heard: want + LONG_OF[want], ctx });
     }
   }
+  // One error to a letter: a ص said as ز also fits a little better with the
+  // ص left out, and a vowel changed with it dropped - the strongest is kept.
+  const best = new Map();
+  for (const f of flags) {
+    const k = `${f.word}:${f.pos}`, o = best.get(k);
+    if (!o || (f.sure && !o.sure) || (f.sure === o.sure && f.llr > o.llr)) best.set(k, f);
+  }
+  flags.splice(0, flags.length, ...best.values());
   // The frames each word took, as times from the start of the audio.
   const times = words.map((_, w) => (first[w] < 0 ? null : [Math.round(rowTime[first[w]] * 100) / 100, Math.round((rowTime[last[w]] + 0.02) * 100) / 100]));
   return { flags, judged, letters, pauses, times, sites: allSites, fit: Math.round(fit * 1000) / 1000, band: band == null ? null : Math.round(band), snr, narrow, noisy };

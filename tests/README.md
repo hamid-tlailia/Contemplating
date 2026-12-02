@@ -24,6 +24,7 @@ node tests/model-engine.test.js    # نموذج التلاوة محرّكًا: �
 node tests/model-guided.test.js    # التوجيه بالآية: يصحّح سوء السمع ولا يخفي خطأ القارئ (TAU=… لتجربة عتبةٍ أخرى)
 node tests/model-long.test.js      # تلاوةٌ طويلة (2.5 دقيقة) تُفكّ قطعًا عند وقفاتها، نقيّةً وتحت الضجيج وبجودة هاتف
 node tests/lahn-calibration.test.js # معايرة اللحن، كلّ نوع: ستّة قرّاء، إنذارٌ خاطئ (نقيّ، هاتف، ضوضاء 10 dB) والتقاطٌ ودقّة لكلّ نوعٍ من الأخطاء
+node tests/lahn-user.test.js       # اللحن على تسجيلات متعلّمٍ حقيقية بأخطائها (tests/.data/user، غير مرفوعة)
 node tests/lahn-iqra.test.js       # اللحن على صوتٍ فيه الأخطاء فعلًا (IqraEval Iqra_TTS — tools/iqra)
 node tests/model-harakat.test.js   # تنبيه اللحن من الطرف إلى الطرف: نافذة التسميع و«سمِّع على الصفحة» نَفَسًا نَفَسًا، وسطر التصحيح في حينه
 node tests/model-sync.test.js      # «سمِّع على الصفحة» مؤقَّتة: لا كلمة تُكتب قبل أن تُقال، ولا كلمة قيلت تُعلَّم (PORT=9192 للإصدار السابق)

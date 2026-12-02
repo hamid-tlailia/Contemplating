@@ -5143,7 +5143,7 @@ async function checkHarakat(samples, ref, { freeEnds = false, allSites = false, 
   const copy = samples.slice();
   const basmala = lead === 4 && from === 0 && ref.surah !== 1;
   const r = await harakatCall({ type: "check", samples: copy, cuts: quranModelPieces(copy), script: sub, words, ends, judge, optional: basmala ? 4 : 0, freeEnds, allSites, key, fitMax }, [copy.buffer]);
-  return { flags: r.flags || [], judged: r.judged, letters: r.letters || 0, fit: r.fit, skipped: r.skipped || null, times: r.times || [], sites: r.sites || null, band: r.band, snr: r.snr, narrow: !!r.narrow, noisy: !!r.noisy };
+  return { flags: r.flags || [], judged: r.judged, letters: r.letters || 0, fit: r.fit, skipped: r.skipped || null, times: r.times || [], sites: r.sites || null, pauses: r.pauses || [], band: r.band, snr: r.snr, narrow: !!r.narrow, noisy: !!r.noisy };
 }
 
 // The model hears a stretch of audio at once rather than word by word. Two
@@ -8281,6 +8281,9 @@ let reciteHarakat = [];
 let reciteChecked = 0;             // the words before it have been listened to
 let reciteCheckFrom = null;        // { rec, at }: where the next stretch's audio begins
 let reciteMidAt = 0;               // when the last mid-breath listening began
+let reciteBreathStart = 0;         // the first word of the breath under way
+let reciteBreathFrom = null;       // { rec, at }: where in the audio it began
+let reciteWordTime = [];           // [start, end] in the recording, of each word listened to
 // What the last alert said, so the same thing is not re-announced on every
 // result while someone is still off the page.
 let reciteAlertKey = "";
@@ -8474,6 +8477,9 @@ function closeReciteSession() {
   reciteHarakat = [];
   reciteChecked = 0;
   reciteCheckFrom = null;
+  reciteBreathStart = 0;
+  reciteBreathFrom = null;
+  reciteWordTime = [];
   reciteConditionSaid = false;
   reciteLastRecording = null;
   clearReciteAlert();
@@ -8635,6 +8641,9 @@ function startRecitePage(opts) {
   reciteHarakat = [];
   reciteChecked = 0;
   reciteCheckFrom = null;
+  reciteBreathStart = 0;
+  reciteBreathFrom = null;
+  reciteWordTime = [];
   reciteConditionSaid = false;
   reciteLastRecording = null;
   clearReciteAlert();
@@ -8650,6 +8659,7 @@ function startRecitePage(opts) {
     if (at > 0) recitePointer = reciteAyahStart[at];
     // Recited on an earlier evening: not listened to again.
     reciteChecked = recitePointer;
+    reciteBreathStart = recitePointer;
   }
   reciteStartAyah = currentReciteAyahIndex();
 
@@ -10046,15 +10056,31 @@ function stopReciteListening() {
 function checkReciteBreath(endAt, mid = false) {
   const rec = reciteRecognition;
   if (!harakatChosen() || !rec || typeof rec._since !== "function") return;
-  const upto = mid ? recitePointer - 1 : recitePointer, startAt = reciteCheckFrom && reciteCheckFrom.rec === rec ? reciteCheckFrom.at : 0;
-  if (upto <= reciteChecked) { if (!mid) reciteCheckFrom = { rec, at: endAt == null ? rec._heard : endAt }; return; }
-  // Where the next stretch's audio begins: the end of this breath - or, mid-
-  // breath, a little before now, so it holds the word left as context.
-  reciteCheckFrom = { rec, at: mid ? Math.max(0, rec._heard - 3.5 * QM_RATE) : endAt == null ? rec._heard : endAt };
-  const from = Math.max(0, startAt - 0.5 * QM_RATE, rec._heard - 30 * QM_RATE);
+  let first, upto, from;
+  if (mid) {
+    // Mid-breath: the words written since the last listening, all but the
+    // last (kept as context), from a little before them.
+    first = reciteChecked; upto = recitePointer - 1;
+    if (upto <= first) return;
+    const startAt = reciteCheckFrom && reciteCheckFrom.rec === rec ? reciteCheckFrom.at : 0;
+    from = Math.max(0, startAt - 0.5 * QM_RATE, rec._heard - 30 * QM_RATE);
+    reciteCheckFrom = { rec, at: Math.max(0, rec._heard - 3.5 * QM_RATE) };
+  } else {
+    // A breath's end: the whole breath, listened to with all of itself
+    // around each word - what the short stretches mid-breath heard is heard
+    // again, and what they could not settle (the first word of an ayah, with
+    // nothing of the ayah before it: «زِرَاطَ» 7.4 there, 9.8 here) is.
+    first = Math.min(reciteChecked, reciteBreathStart); upto = recitePointer;
+    const startAt = reciteBreathFrom && reciteBreathFrom.rec === rec ? reciteBreathFrom.at : 0;
+    from = Math.max(0, startAt - 0.5 * QM_RATE, rec._heard - 30 * QM_RATE);
+    const at = endAt == null ? rec._heard : endAt;
+    reciteBreathFrom = reciteCheckFrom = { rec, at };
+    reciteBreathStart = upto;
+    if (upto <= first) return;
+  }
   const samples = rec._since(from, rec._heard);
-  let k = reciteChecked;
-  reciteChecked = upto;
+  reciteChecked = Math.max(reciteChecked, upto);
+  let k = first;
   while (k < upto) {
     const ai = reciteFlat[k].ai;
     let e = k; while (e < upto && reciteFlat[e].ai === ai) e++;
@@ -10095,6 +10121,30 @@ function showReciteHarakat(ai, r, piece) {
     const idx = base + f.word;
     if (!reciteFlat[idx] || idx >= piece.end) continue;
     flagged.add(idx);
+    // Heard already (the breath's end hearing again what mid-breath heard):
+    // the same error is not said twice - it only becomes sure, if it is now.
+    const known = reciteHarakat.find((h) => h.idx === idx && h.kind === f.kind && h.letter === f.letter);
+    // One error to a letter, across hearings too: a sure one takes the place
+    // of a probable one of another kind on it; a probable one is not added
+    // beside a sure one.
+    const sureThere = reciteHarakat.find((h) => h.idx === idx && h.letter === f.letter && h.sure && h !== known);
+    if (!known && sureThere) continue;
+    if (f.sure) {
+      for (let i = reciteHarakat.length - 1; i >= 0; i--) {
+        const h = reciteHarakat[i];
+        if (h !== known && h.idx === idx && h.letter === f.letter && !h.sure) reciteHarakat.splice(i, 1);
+      }
+      if (!reciteHarakat.some((h) => h.idx === idx && !h.sure && h !== known)) reciteMaybeAt.delete(idx);
+    }
+    if (known) {
+      if (f.sure && !known.sure) {
+        Object.assign(known, { sure: true, llr: f.llr });
+        reciteMaybeAt.delete(idx); reciteHarakatAt.add(idx);
+        fresh.push(known);
+      }
+      continue;
+    }
+    reciteVerified.delete(idx);
     (f.sure ? reciteHarakatAt : reciteMaybeAt).add(idx);
     const time = r.times && r.times[f.word];
     const h = { ...f, ai, idx, word: f.word + piece.offset,
@@ -10108,7 +10158,9 @@ function showReciteHarakat(ai, r, piece) {
   // What was listened to and found right is verified - and only that: a word
   // the audio did not reach (no frames of its own) stays as it was.
   for (let idx = piece.start; idx < piece.end; idx++) {
-    if (!flagged.has(idx) && r.times && r.times[idx - base]) reciteVerified.add(idx);
+    const t = r.times && r.times[idx - base];
+    if (t) reciteWordTime[idx] = [piece.from / QM_RATE + t[0], piece.from / QM_RATE + t[1]];
+    if (!flagged.has(idx) && !reciteHarakatAt.has(idx) && !reciteMaybeAt.has(idx) && t) reciteVerified.add(idx);
     paintSlot(idx);
   }
   // Said at once, under the page, while the reciter goes on: the word, and
@@ -10148,7 +10200,7 @@ const VOWEL_STATE = { "َ": "مفتوحةً", "ُ": "مضمومةً", "ِ": "م�
 // What kind of error it is, in a word or two: what the details panel heads
 // each error with.
 const LAHN_KIND = {
-  letter: "إبدال حرف", del: "حذف حرف", shadda: "ترك الشدّة", vowelIns: "تحريك ساكن",
+  letter: "إبدال حرف", letterFar: "إبدال حرف", del: "حذف حرف", shadda: "ترك الشدّة", vowelIns: "تحريك ساكن",
   vowel: "تغيير حركة", drop: "حذف حركة", madd: "قصر المدّ", lengthen: "مدّ حركة قصيرة",
 };
 const ORDINAL = ["", "الأوّل", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر"];
@@ -10157,7 +10209,7 @@ function harakatNote(f) {
   const L = f.letter || "";
   const long = { "َ": "ا", "ُ": "و", "ِ": "ي" };
   switch (f.kind) {
-    case "letter": return `قرأتَ ${LETTER_NAME[f.heard] || ""} «${f.heard}» مكان ${LETTER_NAME[f.want] || ""} «${f.want}»`;
+    case "letter": case "letterFar": return `قرأتَ ${LETTER_NAME[f.heard] || ""} «${f.heard}» مكان ${LETTER_NAME[f.want] || ""} «${f.want}»`;
     case "del": return `حذفتَ ${name} «${L}»`;
     case "shadda": return `لم تُشدِّد ${name}: «${L}ّ» قرأتَها «${L}»`;
     case "vowelIns": return `حرّكتَ ${name} «${L}${f.heard || ""}»، والصواب ساكنةً «${L}ْ»`;
@@ -10292,13 +10344,56 @@ function saveRecordingButton(samples, name) {
   return btn;
 }
 
+// Once the page is done, each ayah recited is listened to once more whole,
+// from the recording: during it, it was heard in stretches of a few words,
+// and a stretch's first word (the first of an ayah, after a breath) has
+// little around it - «زِرَاطَ» was only probable there (7.4), and is sure in
+// its whole ayah (9.8). What the review finds sure is added, or made sure.
+async function reviewRecitePage(box) {
+  const recd = reciteLastRecording;
+  if (!recd || !harakatChosen()) return;
+  const note = document.createElement("p");
+  note.className = "muted recite-review-note";
+  note.textContent = "يُراجَع نطقُ كلّ آيةٍ كاملة…";
+  box.insertBefore(note, box.querySelector(".recite-summary-actions"));
+  const t0 = performance.now();
+  // Let what is still being listened to finish first.
+  for (let i = 0; i < 40 && reciteChecking.size; i++) await new Promise((r) => setTimeout(r, 250));
+  let added = 0;
+  for (let ai = 0; ai < recitePlan.length; ai++) {
+    if (reciteLastRecording !== recd) return;          // a new page meanwhile
+    const start = reciteAyahStart[ai], end = ai + 1 < reciteAyahStart.length ? reciteAyahStart[ai + 1] : reciteFlat.length;
+    if (end > recitePointer) break;
+    let passed = false, a0 = Infinity, a1 = -Infinity;
+    for (let k = start; k < end; k++) {
+      if (reciteStumbles.has(k)) passed = true;
+      if (reciteWordTime[k]) { a0 = Math.min(a0, reciteWordTime[k][0]); a1 = Math.max(a1, reciteWordTime[k][1]); }
+    }
+    if (passed || !(a1 > a0)) continue;
+    const from = Math.max(recd.base, Math.floor((a0 - 0.8) * QM_RATE)), to = Math.min(recd.base + recd.samples.length, Math.ceil((a1 + 0.8) * QM_RATE));
+    if (to - from < QM_RATE) continue;
+    const samples = recd.samples.subarray(from - recd.base, to - recd.base);
+    const a = recitePlan[ai];
+    try {
+      const r = await checkHarakat(samples, { surah: a.surah, ayah: a.ayah, from: reciteFlat[start].wi, text: a.text }, { freeEnds: true });
+      if (reciteLastRecording !== recd) return;
+      const before = reciteHarakat.filter((h) => h.sure).length;
+      if (r && !r.skipped) r.flags = r.flags.filter((f) => f.sure);   // the review adds only what it is sure of
+      showReciteHarakat(ai, r, { offset: reciteFlat[start].wi, start, end, samples, from });
+      added += reciteHarakat.filter((h) => h.sure).length - before;
+    } catch (e) { /* that ayah stays as it was */ }
+  }
+  renderReciteHarakatSummary();
+  note.textContent = `رُوجعت الآيات كاملةً في ${((performance.now() - t0) / 1000).toFixed(1)} ث${added ? ` · أُضيف ${added}` : ""}.`;
+}
+
 function finishRecitePage() {
   // The last breath, if no pause ended it yet.
   if (reciteListening) checkReciteBreath();
   const rec = reciteRecognition;
   if (rec && typeof rec._since === "function" && recitePlan.length) {
     const first = recitePlan[0], last = recitePlan[recitePlan.length - 1];
-    reciteLastRecording = { samples: rec._since(0), name: `tadabbur-${first.surah}_${first.ayah}-${last.ayah}` };
+    reciteLastRecording = { samples: rec._since(0), base: rec._dropped || 0, name: `tadabbur-${first.surah}_${first.ayah}-${last.ayah}` };
   }
   stopReciteListening();
   // A page seen through to the end has no place left to keep. Next time this
@@ -10365,6 +10460,7 @@ function finishRecitePage() {
   if (reciteLastRecording) {
     const btn = saveRecordingButton(reciteLastRecording.samples, reciteLastRecording.name);
     if (btn) box.querySelector(".recite-summary-actions").appendChild(btn);
+    reviewRecitePage(box);
   }
   box.querySelector("#btn-recite-again").addEventListener("click", () => startRecitePage());
   const reviewBtn = box.querySelector("#btn-recite-review");
