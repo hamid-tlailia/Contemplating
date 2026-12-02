@@ -27,7 +27,12 @@ const CASES = [
   // A short breath between ayahs: the next one begins before the phrase the
   // breath ended has been decoded and sent again.
   ["Husary_128kbps", [[113, 1, 5]], "", 0.45],
+  // Read fast and read slowly: the same reciter at 1.3 and 0.8 times the
+  // pace (the pitch kept).
+  ["Abdullah_Basfar_192kbps", [[1, 1, 7]], "fast"],
+  ["Minshawy_Murattal_128kbps", [[1, 1, 7]], "slow"],
 ];
+const TEMPO = { fast: 1.3, slow: 0.8 };
 const DATA = path.join(__dirname, ".data");
 
 async function run(reciter, spans, mode, GAP = 0.8) {
@@ -39,15 +44,22 @@ async function run(reciter, spans, mode, GAP = 0.8) {
     if (!fs.existsSync(out)) execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-i", wav, "-af", "highpass=f=300,lowpass=f=3400,aresample=8000,aresample=48000", "-ar", "48000", out]);
     wav = out;
   }
+  // Faster or slower: every ayah at that pace, the breaths between them too.
+  const tempo = TEMPO[mode] || 1;
+  if (tempo !== 1) {
+    const out = wav.replace(/\.wav$/, `-${mode}.wav`);
+    if (!fs.existsSync(out)) execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-i", wav, "-af", `atempo=${tempo}`, "-ar", "48000", out]);
+    wav = out;
+  }
   const durs = refs.map(([s, a]) => +execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
-    path.join(DATA, `${reciter}-${String(s).padStart(3, "0")}${String(a).padStart(3, "0")}.mp3`)]).toString());
-  const starts = []; let t = 0; for (const d of durs) { starts.push(t); t += d + GAP; }
+    path.join(DATA, `${reciter}-${String(s).padStart(3, "0")}${String(a).padStart(3, "0")}.mp3`)]).toString() / tempo);
+  const starts = []; let t = 0; for (const d of durs) { starts.push(t); t += d + GAP / tempo; }
   const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}%noloop`] });
   try {
     const surahs = [...new Set(refs.map((r) => r[0]))];
     const { page, errs } = await boot(browser, { port: +(process.env.PORT || 9191), ayahs: surahs.map((s) => [s, 1, SURAH(s).numberOfAyahs]), surahs,
       ctxOptions: { ignoreHTTPSErrors: true, permissions: ["microphone"] }, fakeSR: false, state: { voiceEngine: "model", harakatCheck: false } });
-    const r = await page.evaluate(async ({ refs, starts, total, reciter }) => {
+    const r = await page.evaluate(async ({ refs, starts, total, reciter, tempo }) => {
       const wait = (ms) => new Promise((res) => setTimeout(res, ms));
       await loadQuranModel();
       const rate = 16000, truth = [];
@@ -61,7 +73,7 @@ async function run(reciter, spans, mode, GAP = 0.8) {
         let words = quranWords(state.ayahs[`${s}:${a}`].text);
         if (a === 1 && s !== 1 && words.length > 4) words = words.slice(4);
         const o = await quranModelDecode(audio, words.join(" "));
-        truth.push(o.words.map((w) => ({ s: starts[i] + w.start / rate, e: starts[i] + w.end / rate })));
+        truth.push(o.words.map((w) => ({ s: starts[i] + w.start / rate / tempo, e: starts[i] + w.end / rate / tempo })));
       }
       switchTab("review"); await wait(200);
       openReciteSession({ kind: "surah", surah: refs[0][0], from: refs[0][1], to: refs[refs.length - 1][1] }); await wait(300);
@@ -80,7 +92,7 @@ async function run(reciter, spans, mode, GAP = 0.8) {
         for (let k = 0; k < recitePointer; k++) if (written[k] == null) written[k] = now;
       }
       return { truth, flat: reciteFlat.map((f, k) => ({ w: f.w, ai: f.ai, at: written[k], stumble: reciteStumbles.has(k) })) };
-    }, { refs, starts, total: t, reciter });
+    }, { refs, starts, total: t, reciter, tempo });
     // The page's words against the truth's, ayah by ayah (a first ayah's
     // basmala is on the page and not in everyayah's audio).
     const rows = [];

@@ -11,7 +11,7 @@
 // Messages in:  { type: "load" } | { type: "decode", id, samples: Float32Array, expected?: ayah text, live?: true }
 //               (live: a stretch still being recited - see guided's edges)
 // Messages out: { type: "progress", loaded, total } | { type: "ready", ms, cached }
-//               | { type: "result", id, text, raw, regions, confidence, words: [{ text, start, end }], ms: { feat, infer }, frames }
+//               | { type: "result", id, text, raw, regions, confidence, words: [{ text, start, end, conf? }], ms: { feat, infer }, frames }
 //               (text: guided by `expected` when it was given; raw: what was heard, unguided)
 //               (start/end of each word in samples of the audio it was given)
 //               | { type: "error", id, message }
@@ -370,8 +370,9 @@ onmessage = async (e) => {
           if (best === SPACE) { if (cur) { words.push(cur); cur = null; } }
           else {
             sure += Math.exp(bv); letters++;
-            if (!cur) cur = { text: "", start: i, end: i };
+            if (!cur) cur = { text: "", start: i, end: i, p: 0, n: 0 };
             cur.text += TOKENS[best] || ""; cur.end = i + 1;
+            cur.p += Math.exp(bv); cur.n++;
           }
         }
         prev = best;
@@ -381,7 +382,13 @@ onmessage = async (e) => {
       // Guided by the ayah when the app says which it is (frames still).
       let final = words, regions = [];
       if (msg.expected) ({ words: final, regions } = guided(lp.data, V, len, words, msg.expected, msg.tau == null ? GUIDE_TAU : msg.tau, !msg.live));
-      for (const w of final) { w.start = Math.round(w.start * perFrame); w.end = Math.round(w.end * perFrame); }
+      // Each word's own confidence (the mean probability of its letters), where
+      // it was written by the model rather than put in by the guide.
+      for (const w of final) {
+        w.start = Math.round(w.start * perFrame); w.end = Math.round(w.end * perFrame);
+        if (w.n) w.conf = Math.round((w.p / w.n) * 1000) / 1000;
+        delete w.p; delete w.n;
+      }
       postMessage({ type: "result", id: msg.id, text: final.map((w) => w.text).join(" "), raw, regions, words: final, frames,
         confidence: letters ? sure / letters : 0,
         ms: { feat: Math.round(t1 - t0), infer: Math.round(t2 - t1) } });

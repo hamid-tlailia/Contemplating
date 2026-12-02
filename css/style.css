@@ -3650,12 +3650,60 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .recite-peeked-row .recite-missed-words { color: var(--accent); }
 /* A vowel heard wrong in a word recited: the word stays as it was, with the
    warning's wavy rule under it - a note, not a mistake marked. */
+/* Four states once a word is said, as the lahn check finds it:
+   verified    listened to, letters and vowels right - green;
+   sure error  red, a wavy rule under it;
+   probable    amber, a dotted rule: listen to it again, it is not a verdict;
+   unverified  the plain text colour - written because it was heard, not yet
+               (or not able to be) listened to for how. */
+.recite-ok .recite-word { color: color-mix(in srgb, var(--primary) 78%, var(--text)); }
 .recite-harakat .recite-word {
-  text-decoration: underline wavy color-mix(in srgb, var(--warn) 85%, transparent);
+  color: color-mix(in srgb, var(--danger) 72%, var(--text));
+  text-decoration: underline wavy color-mix(in srgb, var(--danger) 80%, transparent);
   text-underline-offset: 8px;
 }
+.recite-maybe .recite-word {
+  color: color-mix(in srgb, var(--warn) 55%, var(--text));
+  text-decoration: underline dotted color-mix(in srgb, var(--warn) 90%, transparent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 8px;
+}
+.recite-ok .recite-word, .recite-harakat .recite-word, .recite-maybe .recite-word { transition: color .3s ease; }
+/* The kind of an error, as a small label: «إبدال حرف», «تغيير حركة». */
+.lahn-kind {
+  display: inline-block;
+  margin-inline-end: 4px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  line-height: 1.6;
+  color: color-mix(in srgb, var(--danger) 75%, var(--text));
+  background: color-mix(in srgb, var(--danger) 11%, transparent);
+  vertical-align: middle;
+}
+.lahn-kind.maybe {
+  color: color-mix(in srgb, var(--warn) 65%, var(--text));
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+/* The letter an error is on, inside its word. */
+.lahn-at { color: var(--danger); text-decoration: underline wavy color-mix(in srgb, var(--danger) 80%, transparent); text-underline-offset: 6px; }
+.lahn-at.maybe { color: color-mix(in srgb, var(--warn) 80%, var(--text)); text-decoration-color: color-mix(in srgb, var(--warn) 85%, transparent); text-decoration-style: dotted; }
+/* Hear your own recitation of the word. */
+.lahn-play {
+  margin-inline-start: 6px;
+  width: 30px; height: 30px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.7rem;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.lahn-row { align-items: center; }
+.recite-harakat-title.maybe { color: color-mix(in srgb, var(--warn) 60%, var(--text)); margin-top: 8px; }
 .recite-harakat-list { margin-top: 10px; text-align: start; }
-.recite-harakat-title { margin: 0 0 4px; font-weight: 600; color: color-mix(in srgb, var(--warn) 60%, var(--text)); }
+.recite-harakat-title { margin: 0 0 4px; font-weight: 600; color: color-mix(in srgb, var(--danger) 65%, var(--text)); }
 .recite-harakat-word { font-size: 0.85rem; line-height: 1.8; }
 .recite-harakat-word b { font-family: var(--ayah-font-family, 'Amiri', serif); font-weight: normal; font-size: 1.1rem; }
 .recite-status {
@@ -4035,7 +4083,9 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   border-bottom-color: var(--primary);
   background: color-mix(in srgb, var(--primary) 10%, transparent);
 }
-.vl-said { color: color-mix(in srgb, var(--good) 70%, var(--text)); }
+/* Heard, not yet verified: written in the text colour. Green is kept for what
+   the lahn check has listened to and found right (after «تحقق»). */
+.vl-said { color: var(--text); }
 .vl-missed { border-bottom: 3px dotted var(--danger); }
 .voice-live-note { margin: 6px 0 0; font-size: 0.72rem; color: var(--muted); }
 .voice-live-note.vl-uncertain { color: color-mix(in srgb, var(--warn) 80%, var(--text)); }
@@ -4092,10 +4142,22 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 
 /* The harakat check: a warning beside a passed recitation, in the warning
    colour, never the failure one - it changes no grade. */
+/* Heard (ok) is the softer green; listened to for its letters and vowels and
+   found right (verified), the full one; a sure error red, a probable amber. */
+.voice-score-area .vr-word.ok.verified { color: color-mix(in srgb, var(--good) 85%, var(--text)); transition: color .3s ease; }
 .voice-score-area .vr-word.harakat {
-  text-decoration: underline wavy color-mix(in srgb, var(--warn) 80%, transparent);
+  color: color-mix(in srgb, var(--danger) 70%, var(--text));
+  text-decoration: underline wavy color-mix(in srgb, var(--danger) 80%, transparent);
   text-underline-offset: 6px;
 }
+.voice-score-area .vr-word.maybe {
+  color: color-mix(in srgb, var(--warn) 55%, var(--text));
+  text-decoration: underline dotted color-mix(in srgb, var(--warn) 90%, transparent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 6px;
+}
+.voice-score-area .vr-harakat li { margin-bottom: 4px; }
+.voice-score-area .vr-harakat-title.maybe { color: color-mix(in srgb, var(--warn) 60%, var(--text)); margin-top: 8px; }
 .voice-score-area .vr-harakat {
   margin-top: 10px;
   font-size: 0.85rem;
@@ -4104,7 +4166,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 .voice-score-area .vr-harakat ul { margin: 4px 0 0; padding-inline-start: 18px; }
 .voice-score-area .vr-harakat b { font-family: var(--ayah-font-family, 'Amiri', serif); font-size: 1.1rem; font-weight: normal; }
-.voice-score-area .vr-harakat-title { color: color-mix(in srgb, var(--warn) 60%, var(--text)); font-weight: 600; }
+.voice-score-area .vr-harakat-title { color: color-mix(in srgb, var(--danger) 65%, var(--text)); font-weight: 600; }
 .voice-score-area .vr-harakat-ok { color: color-mix(in srgb, var(--primary) 70%, var(--text)); }
 
 /* Whether the microphone is live, said plainly - and in the one colour the

@@ -38,15 +38,36 @@ const ORT_VERSION = "1.29.0";
 const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/`;
 const MODEL_URL = "https://huggingface.co/Hisnlabs/tajweed-v2/resolve/main/onnx/model-int8.onnx";
 const CACHE = "tadabbur-tajweed-model-v1";
-const HARAKAT_TAU = 8;
-const HARAKAT_TAU_DROP = 8, DROP_MARGIN = 3;
+// Each kind of error is flagged as sure past `sure`, and as only probable
+// past `maybe` (shown as such, never as a verdict). Natural log units of
+// likelihood: how much better the audio fits the ayah with that error in it
+// than as it is written. Measured: tests/model-harakat.test.js.
+const TAU = {
+  letter:   { sure: 9,  maybe: 7 },   // a letter said as another (ص as ز)
+  del:      { sure: 10, maybe: 8 },   // a letter left out (كبير read بير)
+  shadda:   { sure: 10, maybe: 8 },   // a doubled letter said once
+  vowelIns: { sure: 6,  maybe: 3 },   // a sukun given a vowel
+  vowel:    { sure: 8,  maybe: 6 },   // fatha / damma / kasra for another
+  drop:     { sure: 14, maybe: 9 },   // a vowel left out (said with a sukun)
+  madd:     { sure: 12, maybe: 8 },   // a long vowel said short
+  lengthen: { sure: 25, maybe: 15 },  // a short vowel drawn out long
+};
+const DROP_MARGIN = 3;
+// A letter weak in itself (ه, ء) can sound left out when it was said: it
+// takes far more to call it so.
+const WEAK_DEL = { sure: 20, maybe: 12 };
+// What the recording itself allows (tests/lahn-calibration.test.js): through
+// a telephone band or a Bluetooth headset - nothing above 4 kHz - and in
+// noise, the same speech gives false alarms a clean microphone does not.
+// So there it takes more to say anything, and the app says why.
+const NARROW_DB = 32, NARROW_BOOST = { sure: 12, maybe: 6 };
+const NOISY_DB = 11, NOISY_BOOST = { sure: 6, maybe: 3 };
 // A letter said as another one it is easily taken for - the clear error
 // (اللحن الجليّ) of the letters: «الزراط» for ﴿ٱلصِّرَٰطَ﴾, a ض made a د, a ق a ك.
 // At each such letter of the ayah (a doubled one as a whole), the letters it
 // is mistaken for are put to the audio in its place, as the vowels are.
 // Measured on six reciters (the lab in tests/model-harakat.test.js): at 8, 0
 // of 592 letters flagged that were right, 212 of 217 changed ones caught.
-const LETTER_TAU = 8;
 // Taken for each other both ways: a ص said as ز, and a ز said as ص.
 const CONFUSED = (() => {
   const pairs = { "ص": "سز", "س": "زث", "ز": "ذظ", "ض": "دظذ", "ظ": "ذ", "ذ": "د", "ط": "تد", "ت": "دث", "ق": "كءغ", "ح": "هخع", "ه": "ء", "خ": "غ", "ع": "ء" };
@@ -60,6 +81,7 @@ ort.env.wasm.wasmPaths = ORT_BASE;
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 
 let session = null;
+let heardCache = { key: null, heard: null };
 
 // ---------- Whisper log-mel: 400-point STFT (periodic Hann, centred, reflect
 // padding), hop 160, 80 Slaney mel bands 0-8 kHz, log10, floored 8 below the
@@ -110,6 +132,9 @@ function logMel(x) {
 const PHONEMES = ["ء", "ب", "ت", "ث", "ج", "ح", "خ", "د", "ذ", "ر", "ز", "س", "ش", "ص", "ض", "ط", "ظ", "ع", "غ", "ف", "ق", "ك", "ل", "م", "ن", "ه", "و", "ي", "ا", "ۦ", "ۥ", "َ", "ُ", "ِ", "۪", "ـ", "ٲ", "ڇ", "ں", "۾", "ۜ", "ؙ"];
 const ID = new Map(PHONEMES.map((c, i) => [c, i + 1]));
 const VOWELS = ["َ", "ُ", "ِ"];
+const CONS = new Set([..."ءبتثجحخدذرزسشصضطظعغفقكلمنهوي"]);
+const LONGS = new Set(["ا", "ۥ", "ۦ"]);
+const LONG_OF = { "َ": "ا", "ُ": "ۥ", "ِ": "ۦ" };
 const LEAD = Math.round(0.4 * SR); // the training clips start and end with silence
 
 // Per-frame log-probabilities [T, V] of one stretch of audio.
@@ -120,26 +145,48 @@ async function hear(x) {
   if (use !== frames) { const m = new Float32Array(MELS * use); for (let b = 0; b < MELS; b++) m.set(mel.subarray(b * frames, b * frames + use), b * use); mel = m; frames = use; }
   const out = await session.run({ mel: new ort.Tensor("float32", mel, [1, MELS, frames]), riwaya: new ort.Tensor("int64", BigInt64Array.from([0n]), [1]) });
   const lp = out.logprobs; const [, T, V] = lp.dims;
-  return { lp: lp.data, T, V, step: padded.length / SR / T };
+  // How loud each of the model's frames is (two mel frames each): what tells
+  // a stop - silence - from a gap in the alignment that is still sound.
+  const loud = new Float32Array(T);
+  for (let t = 0; t < T; t++) {
+    let e = 0, n = 0;
+    for (let f = 2 * t; f < Math.min(frames, 2 * t + 2); f++) for (let b = 0; b < MELS; b++) { e += mel[b * frames + f]; n++; }
+    loud[t] = n ? e / n : 0;
+  }
+  // How far below the voice's band (mel 5-50, ~0.2-3 kHz) the speech above
+  // ~3.7 kHz (mel 61-79) is, in dB: some 20-35 dB for a microphone, far more
+  // for a telephone band or a Bluetooth headset (8 kHz), which have none.
+  let floor = Infinity; for (let i = 0; i < mel.length; i++) if (mel[i] < floor) floor = mel[i];
+  let drop_ = 0, n = 0;
+  for (let f = 0; f < frames; f++) {
+    let lo = 0, hi = 0;
+    for (let b = 5; b <= 50; b++) lo += mel[b * frames + f];
+    for (let b = 61; b < MELS; b++) hi += mel[b * frames + f];
+    lo /= 46; hi /= MELS - 61;
+    if (lo < floor + 1) continue;                      // not speech
+    drop_ += (lo - hi) * 40; n++;                       // 0.25 of a unit is 10 dB
+  }
+  return { lp: lp.data, T, V, step: padded.length / SR / T, loud, band: n ? { gap: drop_ / n, n } : null };
 }
 
 // The whole recording at 50 frames a second, heard in the pieces it was
 // decoded in (cut at its pauses, each with half a second either side for
 // context, keeping the frames inside it).
 async function hearAll(samples, cuts) {
-  const pad = Math.round(0.5 * SR), rows = [];
-  let V = 0;
+  const pad = Math.round(0.5 * SR), rows = [], times = [], louds = [];
+  let V = 0, gap = 0, gn = 0;
   for (let j = 0; j + 1 < cuts.length; j++) {
     const a = cuts[j], z = cuts[j + 1], a0 = Math.max(0, a - pad), z0 = Math.min(samples.length, z + pad);
     const h = await hear(samples.subarray(a0, z0)); V = h.V;
+    if (h.band) { gap += h.band.gap * h.band.n; gn += h.band.n; }
     for (let t = 0; t < h.T; t++) {
       const time = a0 / SR + t * h.step - LEAD / SR;
-      if (time * SR >= a && time * SR < z) rows.push(h.lp.subarray(t * V, (t + 1) * V));
+      if (time * SR >= a && time * SR < z) { rows.push(h.lp.subarray(t * V, (t + 1) * V)); times.push(time); louds.push(h.loud[t]); }
     }
   }
   const T = rows.length, lp = new Float32Array(T * V);
   rows.forEach((r, t) => lp.set(r, t * V));
-  return { lp, T, V };
+  return { lp, T, V, rowTime: times, loud: louds, band: gn ? gap / gn : null };
 }
 
 // ---------- CTC
@@ -229,7 +276,7 @@ function viterbi(lp, V, T, seq) {
 // model could find with no script at all: near 0 when the audio is this
 // text, well above when it is not.
 const FIT_MAX = 0.35;
-function check({ lp, T, V }, script, words, ends, judge, optional = 0, freeEnds = false) {
+function check({ lp, T, V, rowTime, loud, band }, script, words, ends, judge, optional = 0, freeEnds = false, allSites = null, fitMax = FIT_MAX) {
   let seq = [...script].map((c) => ID.get(c));
   if (seq.some((x) => !x)) throw new Error("رمزٌ لا يعرفه النموذج");
   if (T * (2 * seq.length + 3) > 40e6) return { flags: [], judged: 0, pauses: [], fit: null, skipped: "long" };
@@ -254,7 +301,7 @@ function check({ lp, T, V }, script, words, ends, judge, optional = 0, freeEnds 
   }
   // A recitation that is not this text (a word skipped or added, a line
   // repeated) is not one to judge vowels in.
-  if (!(fit <= FIT_MAX)) return { flags: [], judged: 0, pauses: [], fit: Math.round(fit * 1000) / 1000, skipped: "fit", offset: 0 };
+  if (!(fit <= fitMax)) return { flags: [], judged: 0, pauses: [], fit: Math.round(fit * 1000) / 1000, skipped: "fit", offset: 0 };
   // Each word's frames, from the path: the frames spent on its symbols.
   const first = new Int32Array(words.length).fill(-1), last = new Int32Array(words.length).fill(-1);
   const owner = new Int32Array(script.length).fill(-1);
@@ -268,12 +315,29 @@ function check({ lp, T, V }, script, words, ends, judge, optional = 0, freeEnds 
   // Where the reciter stopped: a third of a second or more between two words.
   // The word before a stop ends in its pausal form, so its last vowel is not
   // judged there - nor at the end of an ayah, nor of the recitation.
+  // A stop is silence: of the frames between the two words, a fifth of a
+  // second or more quiet. A gap that is still sound is not one - a short
+  // vowel drawn out («لَهُو» for «لَهُ») leaves the alignment just such a gap,
+  // and taken for a stop it would hide the very error.
+  const sorted = loud ? Array.from(loud).sort((a, b) => a - b) : null;
+  // How far the speech stands above the room, in dB: the quietest fifth of
+  // a second (a breath, a pause) against the typical frame of speech.
+  let snr = null;
+  if (loud && loud.length > 30) {
+    let low = Infinity, run = 0;
+    for (let t = 0; t < loud.length; t++) { run += loud[t]; if (t >= 10) run -= loud[t - 10]; if (t >= 9) low = Math.min(low, run / 10); }
+    snr = Math.round((sorted[Math.floor(sorted.length * 0.75)] - low) * 40);
+  }
+  const quiet = sorted ? sorted[Math.floor(sorted.length * 0.1)] + 0.3 * (sorted[Math.floor(sorted.length * 0.9)] - sorted[Math.floor(sorted.length * 0.1)]) : null;
+  const narrow = band != null && band > NARROW_DB, noisy = snr != null && snr < NOISY_DB;
+  const boost = { sure: (narrow ? NARROW_BOOST.sure : 0) + (noisy ? NOISY_BOOST.sure : 0), maybe: (narrow ? NARROW_BOOST.maybe : 0) + (noisy ? NOISY_BOOST.maybe : 0) };
+  const silentIn = (a, b) => { if (!loud) return Infinity; let n = 0; for (let t = a; t < b; t++) if (loud[t] <= quiet) n++; return n; };
   const stop = new Set(ends);
   const pauses = [];
   let prev = -1;
   for (let w = 0; w < words.length; w++) {
     if (first[w] < 0) continue;
-    if (prev >= 0 && first[w] - last[prev] >= 15) { stop.add(prev); pauses.push(prev); }
+    if (prev >= 0 && first[w] - last[prev] >= 15 && silentIn(last[prev] + 1, first[w]) >= 10) { stop.add(prev); pauses.push(prev); }
     prev = w;
   }
   if (prev >= 0) stop.add(prev);
@@ -292,50 +356,102 @@ function check({ lp, T, V }, script, words, ends, judge, optional = 0, freeEnds 
     const t0 = Math.max(0, first[wa] - 8), t1 = Math.min(T, last[wz] + 9);
     const local = seq.slice(ps, pe);
     let base = null;
-    // The letters first: each run of one letter (a shadda is the letter twice).
+    const alt = (edit) => { const a = local.slice(); edit(a); return ctc(lp, V, t0, t1, a) - base; };
+    const at = (p) => p - ps;
+    // Where a stop changes the word's end (pausal form: the last vowel goes,
+    // a tanween goes, ة is said ه), from the letter that carries the last vowel
+    // on: none of the new checks are made there.
+    const guard = stop.has(w) && lastVowel > s ? lastVowel - 1 : Infinity;
+    const site = (kind, p, llr, extra) => {
+      if (allSites) allSites.push({ kind, word: w, pos: p + offset, llr: Math.round(llr * 10) / 10, letter: script[p] });
+      const base = kind === "del" && (script[p] === "ه" || script[p] === "ء") ? WEAK_DEL : TAU[kind];
+      const tau = { sure: base.sure + boost.sure, maybe: base.maybe + boost.maybe };
+      if (!(llr > tau.maybe)) return;
+      // The letter it is on, and which letter of the word that is (counting
+      // the letters said, not the vowels).
+      let lp_ = p; while (lp_ > s && !CONS.has(script[lp_])) lp_--;
+      let nth = 0, occ = 0;
+      for (let k = s; k <= lp_; k++) if (CONS.has(script[k]) && script[k - 1] !== script[k]) { nth++; if (script[k] === script[lp_]) occ++; }
+      flags.push({ word: w, pos: p + offset, kind, llr: Math.round(llr * 10) / 10, sure: llr > tau.sure, letter: script[lp_], nth, occ, ...extra });
+    };
+    // The letters: each run of one letter (a shadda is the letter twice).
     for (let p = s; p < e; p++) {
       const want = script[p];
-      if (!CONFUSED[want] || (p > s && script[p - 1] === want)) continue;
+      if (!CONS.has(want) || (p > s && script[p - 1] === want)) continue;
       let q = p; while (q + 1 < pe && script[q + 1] === want) q++;
       if (base === null) base = ctc(lp, V, t0, t1, local);
-      letters++;
-      let best = null, llr = -Infinity;
-      for (const c of CONFUSED[want]) {
-        const alt = local.slice(); for (let k = p; k <= q; k++) alt[k - ps] = ID.get(c);
-        const d = ctc(lp, V, t0, t1, alt) - base;
-        if (d > llr) { llr = d; best = c; }
+      const ctx = script.slice(Math.max(0, p - 2), q + 2);
+      const run = q - p + 1, inWord = q < e;
+      // Said as a letter it is taken for.
+      if (CONFUSED[want]) {
+        letters++;
+        let best = null, llr = -Infinity;
+        for (const c of CONFUSED[want]) {
+          const d = alt((a) => { for (let k = p; k <= q; k++) a[at(k)] = ID.get(c); });
+          if (d > llr) { llr = d; best = c; }
+        }
+        site("letter", p, llr, { want, heard: best, ctx });
       }
-      if (llr > LETTER_TAU) flags.push({ word: w, pos: p + offset, kind: "letter", want, heard: best, llr: Math.round(llr * 10) / 10, ctx: script.slice(Math.max(0, p - 2), q + 2) });
+      if (p >= guard) continue;
+      // Left out (a single letter; not the hamza a recitation begins on).
+      if (run === 1 && !(p === s && want === "ء" && (w === 0 || stop.has(w - 1)))) {
+        letters++;
+        site("del", p, alt((a) => a.splice(at(p), 1)), { want, heard: "", ctx });
+      }
+      // A shadda said as one letter - inside the word only: across two words
+      // it is an assimilation (إدغام), which is tajweed.
+      // Nor at a word's first letter: a doubling there is the word before
+      // assimilated into it (نَوْمٌ لَّهُ), and is gone when the reciter stopped.
+      if (run === 2 && inWord && p > s) {
+        letters++;
+        site("shadda", p, alt((a) => a.splice(at(p), 1)), { want, heard: want, ctx });
+      }
+      // A sukun said with a vowel (عِلْم read عِلِم): a single letter with a
+      // letter after it in the same word.
+      if (run === 1 && q + 1 < e && CONS.has(script[q + 1]) && script[q + 1] !== want) {
+        letters++;
+        let best = null, llr = -Infinity;
+        for (const v of VOWELS) {
+          const d = alt((a) => a.splice(at(q + 1), 0, ID.get(v)));
+          if (d > llr) { llr = d; best = v; }
+        }
+        site("vowelIns", p, llr, { want: "", heard: best, ctx });
+      }
     }
+    // The vowels.
     for (let p = s; p < e; p++) {
       const want = script[p];
       if (!VOWELS.includes(want)) continue;
-      if (p === lastVowel && stop.has(w)) continue;
+      const pausal = p === lastVowel && stop.has(w);
       if (base === null) base = ctc(lp, V, t0, t1, local);
+      const ctx = script.slice(Math.max(0, p - 2), p + 1);
+      let m = p; while (m + 1 < e && LONGS.has(script[m + 1])) m++;
+      // A long vowel said short (قال read قَلَ) - whatever its length: the
+      // length itself (2, 4, 6) is tajweed, and differs between reciters.
+      if (m > p && p < guard) { letters++; site("madd", p, alt((a) => a.splice(at(p + 1), m - p)), { want, heard: want, ctx }); }
+      if (pausal) continue;
       judged++;
       let best = null, llr = -Infinity;
       for (const v of VOWELS) {
         if (v === want) continue;
-        const alt = local.slice(); alt[p - ps] = ID.get(v);
-        const d = ctc(lp, V, t0, t1, alt) - base;
+        const d = alt((a) => { a[at(p)] = ID.get(v); });
         if (d > llr) { llr = d; best = v; }
       }
+      if (m > p) { site("vowel", p, llr, { want, heard: best, ctx }); continue; }
       // Or no vowel at all: the letter said with a sukun (عِلْمَ read عِلْمْ).
-      // Not on a vowel the script repeats as a long one's first count.
-      let dropped = -Infinity;
-      if (script[p + 1] !== "ا" && script[p + 1] !== "ۥ" && script[p + 1] !== "ۦ") {
-        const alt = local.slice(); alt.splice(p - ps, 1);
-        dropped = ctc(lp, V, t0, t1, alt) - base;
-      }
-      const ctx = script.slice(Math.max(0, p - 2), p + 1);
+      const dropped = alt((a) => a.splice(at(p), 1));
       // A wrong vowel put in place of the right one also fits a little better
       // without either: the vowel is called dropped only when that is clearly
       // the better reading of the two.
-      if (dropped > HARAKAT_TAU_DROP && dropped > llr + DROP_MARGIN) flags.push({ word: w, pos: p + offset, want, heard: "", llr: Math.round(dropped * 10) / 10, ctx });
-      else if (llr > HARAKAT_TAU) flags.push({ word: w, pos: p + offset, want, heard: best, llr: Math.round(llr * 10) / 10, ctx });
+      if (dropped > llr + DROP_MARGIN) site("drop", p, dropped, { want, heard: "", ctx });
+      else site("vowel", p, llr, { want, heard: best, ctx });
+      // A short vowel drawn out into a long one (لَهُ read لَهُو).
+      if (p < guard) site("lengthen", p, alt((a) => a.splice(at(p) + 1, 0, ID.get(LONG_OF[want]), ID.get(LONG_OF[want]))), { want, heard: want + LONG_OF[want], ctx });
     }
   }
-  return { flags, judged, letters, pauses, fit: Math.round(fit * 1000) / 1000 };
+  // The frames each word took, as times from the start of the audio.
+  const times = words.map((_, w) => (first[w] < 0 ? null : [Math.round(rowTime[first[w]] * 100) / 100, Math.round((rowTime[last[w]] + 0.02) * 100) / 100]));
+  return { flags, judged, letters, pauses, times, sites: allSites, fit: Math.round(fit * 1000) / 1000, band: band == null ? null : Math.round(band), snr, narrow, noisy };
 }
 
 async function fetchModel() {
@@ -371,9 +487,13 @@ onmessage = async (e) => {
     } else if (msg.type === "check") {
       if (!session) throw new Error("نموذج الحركات لم يُحمَّل بعد");
       const t0 = performance.now();
-      const heard = await hearAll(msg.samples, msg.cuts && msg.cuts.length > 1 ? msg.cuts : [0, msg.samples.length]);
+      // The same audio checked again (another stretch of its words, or - in
+      // the tests - another reference) is not heard again.
+      const heard = msg.key != null && heardCache.key === msg.key ? heardCache.heard
+        : await hearAll(msg.samples, msg.cuts && msg.cuts.length > 1 ? msg.cuts : [0, msg.samples.length]);
+      if (msg.key != null) heardCache = { key: msg.key, heard };
       const t1 = performance.now();
-      const r = heard.T ? check(heard, msg.script, msg.words, msg.ends || [], msg.judge || msg.words.map((_, i) => i), msg.optional || 0, !!msg.freeEnds) : { flags: [], judged: 0, pauses: [], fit: null };
+      const r = heard.T ? check(heard, msg.script, msg.words, msg.ends || [], msg.judge || msg.words.map((_, i) => i), msg.optional || 0, !!msg.freeEnds, msg.allSites ? [] : null, msg.fitMax || FIT_MAX) : { flags: [], judged: 0, pauses: [], fit: null };
       postMessage({ type: "result", id: msg.id, ...r, frames: heard.T, ms: { hear: Math.round(t1 - t0), check: Math.round(performance.now() - t1) } });
     } else if (msg.type === "logprobs") {
       // For the tests: the model's frames for one stretch, as the check sees them.

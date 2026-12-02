@@ -46,10 +46,27 @@ const { chromium, ok, boot } = require("./lib.js");
     let markedOnce = false;
     for (const f of feeds) { feedReciteSession(f); await wait(60); if (reciteStumbles.has(at)) markedOnce = true; }
     await wait(100);
-    return { markedOnce, stumble: reciteStumbles.has(at), cls: reciteSlotEls[at].className, seen: reciteHarakatSeen.has(5) || !harakatChosen() };
+    return { markedOnce, stumble: reciteStumbles.has(at), cls: reciteSlotEls[at].className };
+  });
+  // After the ayah's last word, a word not in it heard out of near-silence
+  // («تتفكرون» then «اين») is dropped; one said aloud, or before the end, is kept.
+  const t = await page.evaluate(() => {
+    const text = state.ayahs["114:6"].text, ws = quranWords(text);
+    const x = new Float32Array(16000 * 6);
+    const loud = (a, z) => { for (let i = a; i < z; i++) x[i] = 0.3 * Math.sin(i / 7); };
+    const words = ws.map((w, i) => ({ text: w.replace(/[\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/g, "").replace(/\u0671/g, "ا"), start: i * 16000, end: i * 16000 + 12000, conf: 0.9 }));
+    words.forEach((w) => loud(w.start, w.end));
+    const at = ws.length * 16000;
+    const mk = (list) => ({ words: list, text: list.map((w) => w.text).join(" ") });
+    const quietTail = dropTrailingNoise(mk([...words, { text: "اين", start: at, end: at + 4000, conf: 0.9 }]), x, text);
+    loud(at, at + 4000);
+    const loudTail = dropTrailingNoise(mk([...words, { text: "اين", start: at, end: at + 4000, conf: 0.9 }]), x, text);
+    const unsure = dropTrailingNoise(mk([...words, { text: "اين", start: at, end: at + 4000, conf: 0.4 }]), x, text);
+    return { quiet: quietTail.text.split(" ").pop(), loud: loudTail.text.split(" ").pop(), unsure: unsure.text.split(" ").pop(), last: words[words.length - 1].text };
   });
   await browser.close();
   const cases = [
+    ["كلمةٌ بعد آخر الآية من شبه صمتٍ أو بلا يقين تُسقط، ومنطوقةٌ بوضوح تبقى", t.quiet === t.last && t.unsure === t.last && t.loud === "اين", `صامتة → «${t.quiet}» · غير مؤكَّدة → «${t.unsure}» · منطوقة → «${t.loud}»`],
     ["«ٱهْدِنَا» عُلّمت ثم سُمعت: تُكتب، ولا تبقى فراغًا أحمر", !p.stumble && /recite-said/.test(p.cls), `عُلّمت أوّلًا ${p.markedOnce} · الآن مُعلَّمة ${p.stumble} · «${p.cls}»`],
     ["«ومن شر» يُكرّر في الآية التالية: يبقى حيث القارئ", r.falaq.pointer === 5 && !r.falaq.stumbles.length, `المؤشّر ${r.falaq.pointer}/${r.falaq.total} · المُعلَّم ${JSON.stringify(r.falaq.stumbles)}`],
     ["الآية تُعاد كاملةً والتالية تبدأ بـ«ومن شر»: لا تُكتب التالية", r.falaqAgain.pointer === 5 && !r.falaqAgain.stumbles.length, `المؤشّر ${r.falaqAgain.pointer}/${r.falaqAgain.total} · المُعلَّم ${JSON.stringify(r.falaqAgain.stumbles)}`],
