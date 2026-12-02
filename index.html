@@ -113,6 +113,103 @@
 <canvas id="confetti-canvas"></canvas>
 <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
+<!-- The scene under لوحتي and the welcome: mosques either side of still water
+     at dawn (at night in the dark themes). Drawn once and used twice; every
+     colour is a variable the theme sets, so it is its own picture in each. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="sc-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" style="stop-color:var(--sky1)"/><stop offset=".55" style="stop-color:var(--sky2)"/><stop offset=".8" style="stop-color:var(--sky3)"/>
+    </linearGradient>
+    <radialGradient id="sc-glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" style="stop-color:var(--sun);stop-opacity:.95"/><stop offset=".25" style="stop-color:var(--sun);stop-opacity:.45"/><stop offset="1" style="stop-color:var(--sun);stop-opacity:0"/>
+    </radialGradient>
+    <linearGradient id="sc-water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" style="stop-color:var(--water1)"/><stop offset="1" style="stop-color:var(--water2)"/>
+    </linearGradient>
+    <linearGradient id="sc-path" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" style="stop-color:var(--sun);stop-opacity:.75"/><stop offset="1" style="stop-color:var(--sun);stop-opacity:0"/>
+    </linearGradient>
+    <clipPath id="sc-below"><rect x="0" y="330" width="390" height="90"/></clipPath>
+    <g id="sc-mosque">
+      <!-- the tall minaret -->
+      <rect x="15" y="168" width="13" height="162" style="fill:var(--m-wall)"/>
+      <rect x="22" y="168" width="6" height="162" style="fill:var(--m-shade)"/>
+      <rect x="12" y="212" width="19" height="5" rx="1" style="fill:var(--m-dome)"/>
+      <rect x="12" y="258" width="19" height="5" rx="1" style="fill:var(--m-dome)"/>
+      <path d="M13 170 Q13 156 21.5 150 Q30 156 30 170 Z" style="fill:var(--m-dome)"/>
+      <path d="M21.5 150 L21.5 136" style="stroke:var(--m-gold);stroke-width:1.4"/>
+      <circle cx="21.5" cy="134" r="2" style="fill:var(--m-gold)"/>
+      <rect x="18" y="180" width="3" height="7" rx="1.5" style="fill:var(--m-win)"/>
+      <rect x="18" y="230" width="3" height="7" rx="1.5" style="fill:var(--m-win)"/>
+      <!-- the second minaret -->
+      <rect x="124" y="204" width="9" height="126" style="fill:var(--m-wall)"/>
+      <rect x="129" y="204" width="4" height="126" style="fill:var(--m-shade)"/>
+      <rect x="121.5" y="240" width="14" height="4" rx="1" style="fill:var(--m-dome)"/>
+      <path d="M122.5 206 Q122.5 194 128.5 189 Q134.5 194 134.5 206 Z" style="fill:var(--m-dome)"/>
+      <path d="M128.5 189 L128.5 179" style="stroke:var(--m-gold);stroke-width:1.2"/>
+      <!-- the hall, its drum and dome -->
+      <rect x="30" y="276" width="92" height="54" style="fill:var(--m-wall)"/>
+      <rect x="96" y="276" width="26" height="54" style="fill:var(--m-shade)"/>
+      <rect x="47" y="254" width="56" height="24" style="fill:var(--m-wall)"/>
+      <rect x="86" y="254" width="17" height="24" style="fill:var(--m-shade)"/>
+      <path d="M44 256 Q44 220 75 208 Q106 220 106 256 Z" style="fill:var(--m-dome)"/>
+      <path d="M75 208 Q96 218 104 246 Q106 250 106 256 L92 256 Q92 226 75 208 Z" style="fill:var(--m-shade);opacity:.55"/>
+      <path d="M75 208 L75 193" style="stroke:var(--m-gold);stroke-width:1.6"/>
+      <circle cx="75" cy="190" r="2.6" style="fill:var(--m-gold)"/>
+      <path d="M32 278 Q32 263 41 259 Q50 263 50 278 Z" style="fill:var(--m-dome)"/>
+      <path d="M102 278 Q102 263 111 259 Q120 263 120 278 Z" style="fill:var(--m-dome)"/>
+      <g style="fill:var(--m-win)">
+        <path d="M55 264 v8 h5 v-8 a2.5 2.5 0 0 0 -5 0Z"/><path d="M66 264 v8 h5 v-8 a2.5 2.5 0 0 0 -5 0Z"/><path d="M79 264 v8 h5 v-8 a2.5 2.5 0 0 0 -5 0Z"/><path d="M90 264 v8 h5 v-8 a2.5 2.5 0 0 0 -5 0Z"/>
+        <path d="M38 294 v14 h7 v-14 a3.5 3.5 0 0 0 -7 0Z"/><path d="M54 294 v14 h7 v-14 a3.5 3.5 0 0 0 -7 0Z"/><path d="M70 290 v18 h10 v-18 a5 5 0 0 0 -10 0Z"/><path d="M89 294 v14 h7 v-14 a3.5 3.5 0 0 0 -7 0Z"/><path d="M105 294 v14 h7 v-14 a3.5 3.5 0 0 0 -7 0Z"/>
+      </g>
+      <rect x="26" y="322" width="100" height="8" style="fill:var(--m-shade)"/>
+    </g>
+    <g id="sc-trees">
+      <circle cx="-6" cy="372" r="42" style="fill:var(--leaf3)"/>
+      <circle cx="30" cy="392" r="34" style="fill:var(--leaf2)"/>
+      <circle cx="4" cy="402" r="30" style="fill:var(--leaf1)"/>
+      <circle cx="62" cy="412" r="24" style="fill:var(--leaf3)"/>
+      <circle cx="44" cy="414" r="18" style="fill:var(--leaf1)"/>
+      <path d="M52 340 q-6 -16 -1 -34 q5 18 1 34z" style="fill:var(--leaf3)"/>
+    </g>
+    <symbol id="hero-scene" viewBox="0 0 390 420" preserveAspectRatio="xMidYMax slice">
+      <rect width="390" height="420" fill="url(#sc-sky)"/>
+      <g style="opacity:var(--sun-on)">
+        <circle cx="195" cy="322" r="190" fill="url(#sc-glow)"/>
+        <g style="stroke:var(--sun);stroke-width:2;opacity:.22;stroke-linecap:round">
+          <path d="M195 300 L110 120"/><path d="M195 300 L160 90"/><path d="M195 300 L230 90"/><path d="M195 300 L280 120"/><path d="M195 300 L60 190"/><path d="M195 300 L330 190"/>
+        </g>
+        <circle cx="195" cy="326" r="18" style="fill:var(--sun)"/>
+      </g>
+      <g style="opacity:var(--moon-on);fill:var(--star)">
+        <path d="M292 92 a20 20 0 1 0 18 25 a16 16 0 1 1 -18 -25z"/>
+        <circle cx="70" cy="60" r="1.3"/><circle cx="120" cy="34" r="1"/><circle cx="168" cy="72" r="1.2"/><circle cx="236" cy="40" r="1"/><circle cx="262" cy="118" r="1.1"/><circle cx="40" cy="132" r="1"/><circle cx="352" cy="164" r="1.2"/><circle cx="214" cy="150" r="0.9"/><circle cx="98" cy="186" r="1"/>
+      </g>
+      <g style="fill:var(--cloud)">
+        <ellipse cx="78" cy="112" rx="58" ry="11" opacity=".55"/><ellipse cx="104" cy="102" rx="30" ry="10" opacity=".45"/>
+        <ellipse cx="300" cy="84" rx="64" ry="10" opacity=".5"/><ellipse cx="330" cy="158" rx="46" ry="8" opacity=".4"/><ellipse cx="190" cy="196" rx="70" ry="7" opacity=".3"/>
+      </g>
+      <g style="fill:none;stroke:var(--bird);stroke-width:1.6;stroke-linecap:round">
+        <path d="M84 156 q5 -5 10 0 q5 -5 10 0"/><path d="M110 140 q3.5 -3.5 7 0 q3.5 -3.5 7 0"/><path d="M128 166 q2.5 -2.5 5 0 q2.5 -2.5 5 0"/><path d="M286 132 q3 -3 6 0 q3 -3 6 0"/>
+      </g>
+      <path d="M150 330 V318 h10 a8 8 0 0 1 16 0 h8 v-10 l2 -6 2 6 v10 h12 a12 12 0 0 1 24 0 h16 V330 Z" style="fill:var(--haze)"/>
+      <use href="#sc-mosque" transform="translate(-8 330) scale(.84) translate(0 -330)"/>
+      <use href="#sc-mosque" transform="translate(398 330) scale(-.9 .9) translate(0 -330)"/>
+      <rect x="0" y="330" width="390" height="90" fill="url(#sc-water)"/>
+      <g clip-path="url(#sc-below)" style="opacity:.2">
+        <use href="#sc-mosque" transform="translate(-8 330) scale(.84 -.84) translate(0 -330)"/>
+        <use href="#sc-mosque" transform="translate(398 330) scale(-.9 -.9) translate(0 -330)"/>
+      </g>
+      <path d="M180 332 h30 l16 88 h-62z" fill="url(#sc-path)" style="opacity:var(--sun-on)"/>
+      <g style="stroke:var(--ripple);stroke-width:1.2;stroke-linecap:round;opacity:.7">
+        <path d="M120 344 h40"/><path d="M228 350 h52"/><path d="M150 362 h28"/><path d="M206 372 h44"/><path d="M110 386 h36"/><path d="M240 398 h30"/>
+      </g>
+      <use href="#sc-trees"/>
+      <use href="#sc-trees" transform="translate(390 0) scale(-1 1)"/>
+    </symbol>
+  </defs>
+</svg>
 <header class="app-header">
   <!-- The right of the bar: back to لوحتي from any other page, and on
        لوحتي itself the way into حسابي. The title between is the page's own,
@@ -366,6 +463,30 @@
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M17 2 21 6l-4 4"/><path d="M3 12v-1a4 4 0 0 1 4-4h14"/><path d="M7 22 3 18l4-4"/><path d="M21 12v1a4 4 0 0 1-4 4H3"/></svg>
 </div>
 
+
+<!-- The first open: the scene, the name, and a word of welcome. Once. -->
+<div class="welcome hidden" id="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+  <svg class="hero-scene" aria-hidden="true" preserveAspectRatio="xMidYMax slice"><use href="#hero-scene"/></svg>
+  <div class="welcome-top">
+    <div class="dash-emblem welcome-emblem"><svg class="emblem-art" viewBox="0 0 80 96" aria-hidden="true">
+        <path d="M6 78 V40 C6 22 20 10 40 3 C60 10 74 22 74 40 V78 Z" class="em-arch"/>
+        <path d="M12 76 V41 C12 26 24 15 40 9 C56 15 68 26 68 41 V76" class="em-line"/>
+        <g class="em-rays"><path d="M40 44 V22"/><path d="M40 44 L27 26"/><path d="M40 44 L53 26"/><path d="M40 44 L19 36"/><path d="M40 44 L61 36"/><path d="M40 44 L33 23"/><path d="M40 44 L47 23"/></g>
+        <circle cx="40" cy="44" r="4.5" class="em-star"/>
+        <path d="M4 70 Q22 60 40 70 Q58 60 76 70 V86 Q58 77 40 87 Q22 77 4 86 Z" class="em-book"/>
+        <path d="M40 70 V87" class="em-spine"/>
+        <path d="M10 72 Q24 66 36 72 M44 72 Q56 66 70 72 M10 77 Q24 71 36 77 M44 77 Q56 71 70 77" class="em-lines"/>
+        <path d="M2 86 Q22 78 40 89 Q58 78 78 86 L78 90 Q58 83 40 94 Q22 83 2 90 Z" class="em-base"/>
+      </svg></div>
+    <div class="dash-brand welcome-brand">تدبُّر</div>
+    <div class="dash-tagline">مع القرآن… حياةٌ أرقى</div>
+  </div>
+  <div class="welcome-card">
+    <h2 id="welcome-title">أهلاً بك</h2>
+    <p>لنبدأ رحلتنا مع كتاب الله</p>
+    <button class="btn primary" id="btn-welcome-start">ابدأ الرحلة</button>
+  </div>
+</div>
 <main id="app">
   <!-- Shown only when a startup load failed: without it the app just looks
        broken, with three unrelated-looking symptoms and no way back. -->
@@ -381,11 +502,17 @@
     <!-- The green that the header starts carries on down: the emblem, the
          name, and a skyline the first card rests on. -->
     <div class="dash-hero">
-      <svg class="dash-skyline" aria-hidden="true" viewBox="0 0 390 120" preserveAspectRatio="none">
-        <path class="far" d="M0 120 V86 H40 V60 l4 -14 4 14 V86 H70 a26 26 0 0 1 52 0 H150 V44 l5 -18 5 18 V86 H178 a38 38 0 0 1 76 0 H270 V52 l5 -16 5 16 V86 H300 a22 22 0 0 1 44 0 H390 V120 Z"/>
-        <path class="near" d="M0 120 V100 H60 a18 18 0 0 1 36 0 H210 V78 l4 -12 4 12 V100 H250 a30 30 0 0 1 60 0 H390 V120 Z"/>
-      </svg>
-      <div class="dash-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6.5c3-1.3 6-1 9 1 3-2 6-2.3 9-1V18c-3-1.3-6-1-9 1-3-2-6-2.3-9-1z"/><path d="M12 7.5V19"/></svg></div>
+      <svg class="hero-scene" aria-hidden="true" preserveAspectRatio="xMidYMax slice"><use href="#hero-scene"/></svg>
+      <div class="dash-emblem"><svg class="emblem-art" viewBox="0 0 80 96" aria-hidden="true">
+        <path d="M6 78 V40 C6 22 20 10 40 3 C60 10 74 22 74 40 V78 Z" class="em-arch"/>
+        <path d="M12 76 V41 C12 26 24 15 40 9 C56 15 68 26 68 41 V76" class="em-line"/>
+        <g class="em-rays"><path d="M40 44 V22"/><path d="M40 44 L27 26"/><path d="M40 44 L53 26"/><path d="M40 44 L19 36"/><path d="M40 44 L61 36"/><path d="M40 44 L33 23"/><path d="M40 44 L47 23"/></g>
+        <circle cx="40" cy="44" r="4.5" class="em-star"/>
+        <path d="M4 70 Q22 60 40 70 Q58 60 76 70 V86 Q58 77 40 87 Q22 77 4 86 Z" class="em-book"/>
+        <path d="M40 70 V87" class="em-spine"/>
+        <path d="M10 72 Q24 66 36 72 M44 72 Q56 66 70 72 M10 77 Q24 71 36 77 M44 77 Q56 71 70 77" class="em-lines"/>
+        <path d="M2 86 Q22 78 40 89 Q58 78 78 86 L78 90 Q58 83 40 94 Q22 83 2 90 Z" class="em-base"/>
+      </svg></div>
       <div class="dash-brand">تدبُّر</div>
       <div class="dash-tagline">مع القرآن… حياةٌ أرقى</div>
     </div>

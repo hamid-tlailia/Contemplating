@@ -397,6 +397,7 @@ function loadState() {
     ageMode: "adult", // which age profile's defaults are in force
     wirdRewardedDate: null, // the day the wird-completion reward was last paid
     masteredCounts: {}, // "YYYY-MM-DD" -> ayahs newly mastered that day
+    welcomeSeen: false, // the welcome on first open, shown once
   };
 }
 
@@ -5504,8 +5505,21 @@ class QuranModelRecognition {
     try { await loadQuranModel(); } catch (e) { this._fail("quran-model-unavailable"); return; }
     if (!this._running) return;
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } }); }
-    catch (e) { this._fail(e && (e.name === "NotAllowedError" || e.name === "SecurityError") ? "not-allowed" : "audio-capture"); return; }
+    // The voice as the microphone hears it: the browser's own noise
+    // suppression and echo cancellation are left off. Made for calls, they
+    // cut what they take for noise - the quiet end of a madd, a soft
+    // ending, the hiss that tells ص from ز and س - and smear the rest; the
+    // model was taught on plain recordings and is at home with a room's
+    // noise. The level is still kept even (autoGainControl), which cuts
+    // nothing. A browser that refuses these asks is asked plainly.
+    const plain = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true };
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: plain }); }
+    catch (e) {
+      const denied = e && (e.name === "NotAllowedError" || e.name === "SecurityError");
+      if (denied) { this._fail("not-allowed"); return; }
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } }); }
+      catch (e2) { this._fail(e2 && (e2.name === "NotAllowedError" || e2.name === "SecurityError") ? "not-allowed" : "audio-capture"); return; }
+    }
     if (!this._running) { stream.getTracks().forEach((t) => t.stop()); return; }
     this._stream = stream;
     try {
@@ -5530,8 +5544,16 @@ class QuranModelRecognition {
     const rate = this._ctx.sampleRate;
     let x = chunk;
     if (rate !== QM_RATE) {
+      // Where the browser could not open the audio at the model's rate:
+      // each sample the mean of those it stands for, not one picked of them,
+      // so the hiss above what 16 kHz holds does not fold back onto the
+      // letters (a ص heard rough, a س as ش).
       const ratio = rate / QM_RATE, out = new Float32Array(Math.floor(chunk.length / ratio));
-      for (let i = 0; i < out.length; i++) out[i] = chunk[Math.floor(i * ratio)];
+      for (let i = 0; i < out.length; i++) {
+        const a = Math.floor(i * ratio), z = Math.max(a + 1, Math.min(chunk.length, Math.floor((i + 1) * ratio)));
+        let sum = 0; for (let k = a; k < z; k++) sum += chunk[k];
+        out[i] = sum / (z - a);
+      }
       x = out;
     }
     const all = new Float32Array(this._rest.length + x.length);
@@ -13247,6 +13269,24 @@ function setupSettingSegments() {
   syncSettingSegments();
 }
 
+// The welcome, on the first open only: the scene, the name, a word, and the
+// way in. Pressing it (or back) is all it takes, and it is not shown again.
+function setupWelcome() {
+  const el = document.getElementById("welcome");
+  if (!el || state.welcomeSeen) return;
+  el.classList.remove("hidden");
+  const btn = document.getElementById("btn-welcome-start");
+  const done = () => {
+    if (state.welcomeSeen) return;
+    state.welcomeSeen = true;
+    saveState();
+    el.classList.add("leaving");
+    setTimeout(() => { el.classList.add("hidden"); el.classList.remove("leaving"); }, 460);
+  };
+  btn.addEventListener("click", done);
+  setTimeout(() => { try { btn.focus({ preventScroll: true }); } catch (e) { /* older browsers */ } }, 50);
+}
+
 function initSettingsPanel() {
   const overlay = document.getElementById("settings-overlay");
   const fontSizeSelect = document.getElementById("font-size-select");
@@ -13359,6 +13399,7 @@ function initSettingsPanel() {
   });
 
   document.getElementById("btn-settings-floating").addEventListener("click", () => openOverlay("settings"));
+  setupWelcome();
   on("btn-theme-cycle", "click", cycleTheme);
   on("btn-theme-floating", "click", cycleTheme);
   setupFloatingSettingsButton();

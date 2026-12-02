@@ -78,7 +78,7 @@ async function boot(browser, { port = 9191, ayahs = [], state = {}, surahs = [],
   // chosen: a test that drives the fake engine chooses the browser's.
   if (fakeSR) await page.addInitScript(FAKE_SR);
   await page.addInitScript(([a, st]) => {
-    localStorage.setItem("tadabbur_state_v1", JSON.stringify({ ayahs: a, activity: {}, points: 0, masteredCounts: {}, pointerRestored: true, ...st }));
+    localStorage.setItem("tadabbur_state_v1", JSON.stringify({ ayahs: a, activity: {}, points: 0, masteredCounts: {}, pointerRestored: true, welcomeSeen: true, ...st }));
     Object.defineProperty(navigator, "serviceWorker", { get: () => undefined });
   }, [memorized(ayahs), fakeSR && !("voiceEngine" in state) ? { voiceEngine: "browser", ...state } : state]);
   await page.goto(`http://127.0.0.1:${port}/index.html`);
