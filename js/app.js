@@ -10254,9 +10254,9 @@ function judgeRecitation(st) {
     if (there && here) {
       setReciteAlert(`blocked:${here.key}:${there.key}`,
         there.surah === here.surah && there.ayah === here.ayah + 1
-          // The very next ayah, before this one was heard to its end: most
-          // often the two said joined, its last word run into the next.
-          ? `⚠︎ وصلتَ بالآية ${there.ayah} قبل تمام الآية ${here.ayah}: قِف عند رأس كل آية.`
+          // The very next ayah, before this one was heard to its end: its end
+          // passed over, or (as often) run into the next without a stop.
+          ? `⚠︎ هذا من الآية ${there.ayah} — أتمّ الآية ${here.ayah} أوّلا، وقِف عند رأس كل آية.`
           : `⚠︎ هذا من الآية ${there.ayah} — أتمّ الآية ${here.ayah} أوّلا.`);
       return;
     }
