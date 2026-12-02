@@ -6874,3 +6874,85 @@ body:has(#mushaf-reader-overlay:not(.modal-closed)) .theme-fab { left: 64px; }
   padding: 0;
   justify-content: center;
 }
+
+/* ---------------- a round of corrections from the phone ---------------- */
+/* Notifications: one line, one at a time. */
+.toast-container { gap: 0; }
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(420px, 100%);
+  padding: 10px 16px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.toast-main, .toast-note { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.toast-main { flex: 0 1 auto; }
+.toast-note { flex: 0 1 auto; font-size: 0.82em; color: var(--muted); font-weight: 400; }
+.toast-note::before { content: "· "; }
+.toast.toast-update { white-space: normal; display: block; }
+
+/* Today in the week: a ring on its circle alone, clear of its name. */
+.wird-plan-box .wird-day.today, .wird-day.today { border: none !important; background: none !important; box-shadow: none !important; }
+.wird-plan-box .wird-day.today i, .wq-day.today i {
+  border: 2px solid var(--primary);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent-light);
+}
+.wird-plan-box .wird-day { gap: 6px; }
+
+/* The day's wird done: the button says so. */
+.wird-quick-read.done { background: var(--good); }
+.wird-quick-read.done svg { color: #fff; }
+
+/* The name under the emblem, with room between them for its shadda. */
+.dash-brand { margin-top: 10px; line-height: 1.35; }
+
+/* The reader's progress, clear of the bar's buttons. */
+.reader-progress { padding-top: 10px; }
+
+/* A card's last visible row draws no rule under itself. */
+.set-card > .set-row:not(:has(~ .set-row:not(.hidden))) { border-bottom: none !important; }
+
+/* حسابي keeps the numbers; لوحتي keeps its two doors. */
+.dash-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+/* التسميع: a warning at the top of the page, where it is seen. */
+.recite-overlay > .recite-alert {
+  margin: 10px 14px 0;
+  padding: 10px 14px;
+  border-radius: 16px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.recite-overlay > .recite-alert.hidden { display: none; }
+
+/* The day's meaning: four lines, and the rest on request. */
+.meaning-day-card .meaning-day-meaning {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.meaning-day-card .meaning-day-meaning.open { display: block; -webkit-line-clamp: unset; }
+.meaning-day-more {
+  align-self: flex-start;
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* A button's label never grows it into a tall pill: one line, and the
+   result's buttons each a row of their own when there are three. */
+.recite-summary-actions .btn, .rs-pair .btn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.recite-done .save-recording { width: 100%; }
+/* The legend at the top, under the place being recited - hidden until the
+   page itself is showing (not over the choice of what to recite, nor the
+   result). */
+.recite-overlay > .recite-legend { margin: 8px 14px 0; }
+.recite-overlay:has(#recite-body.hidden) > .recite-legend,
+.recite-overlay.recite-done > .recite-legend { display: none; }

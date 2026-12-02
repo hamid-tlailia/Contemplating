@@ -1799,19 +1799,29 @@ async function fetchAyahTafsirFallback(surah, ayah) {
 // `note` is the secondary line: what was learned, when it comes back, and
 // the points last and smallest. The headline is the accomplishment - the
 // number is a footnote to it, not the message itself.
+// One at a time, on one line: a new one takes the place of the one before
+// rather than stacking under it (pressing the theme button five times was
+// five rows down the screen). Toasts with buttons of their own - the
+// backup nudge, an update - are not plain messages and stay where they are.
 function showToast(message, type, note) {
   const container = document.getElementById("toast-container");
+  container.querySelectorAll(".toast:not(.toast-update):not(.toast-action)").forEach((old) => {
+    old.classList.remove("show");
+    setTimeout(() => old.remove(), 200);
+  });
   const el = document.createElement("div");
   el.className = "toast" + (type ? ` toast-${type}` : "");
-  const main = document.createElement("div");
+  const main = document.createElement("span");
+  main.className = "toast-main";
   main.textContent = message;
   el.appendChild(main);
   if (note) {
-    const sub = document.createElement("div");
+    const sub = document.createElement("span");
     sub.className = "toast-note";
     sub.textContent = note;
     el.appendChild(sub);
   }
+  el.title = note ? `${message} — ${note}` : message;
   container.appendChild(el);
   requestAnimationFrame(() => el.classList.add("show"));
   setTimeout(() => {
@@ -2821,6 +2831,16 @@ async function renderMeaningOfTheDay() {
   const pick = usable[seed % usable.length];
   document.getElementById("meaning-day-word").textContent = pick.text;
   document.getElementById("meaning-day-meaning").textContent = pick.meaning;
+  // Four lines, folded: a long explanation opens on request.
+  const meaningEl = document.getElementById("meaning-day-meaning");
+  const more = document.getElementById("meaning-day-more");
+  meaningEl.classList.remove("open");
+  card.classList.remove("hidden");
+  if (more) {
+    more.textContent = "اقرأ المزيد";
+    more.setAttribute("aria-expanded", "false");
+    requestAnimationFrame(() => more.classList.toggle("hidden", meaningEl.scrollHeight <= meaningEl.clientHeight + 2));
+  }
   const meta = (surahListCache || []).find((x) => x.number === pointer.surah);
   document.getElementById("meaning-day-ref").textContent =
     `من ${meta ? meta.name : `سورة ${pointer.surah}`} - الآية ${pointer.ayah}`;
@@ -3041,6 +3061,14 @@ function renderWirdQuick({ counts, open, target, todayCount, pct }) {
     } else {
       pledge.textContent = "حدّد عهدًا لوردك في «حسابي»";
     }
+  }
+  const readBtn = document.getElementById("btn-quick-wird");
+  if (readBtn) {
+    const done = open ? todayCount > 0 : todayCount >= target;
+    readBtn.classList.toggle("done", done);
+    readBtn.innerHTML = done
+      ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>اكتمل الورد`
+      : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5c3-1.3 6-1 9 1 3-2 6-2.3 9-1V18c-3-1.3-6-1-9 1-3-2-6-2.3-9-1z"/><path d="M12 7.5V19"/></svg>اقرأ وردك`;
   }
   const week = document.getElementById("wird-quick-week");
   if (week) {
@@ -4022,6 +4050,13 @@ async function renderSurahProgress() {
 }
 
 on("btn-start-challenge", "click", startDailyChallenge);
+on("meaning-day-more", "click", () => {
+  const el = document.getElementById("meaning-day-meaning");
+  const btn = document.getElementById("meaning-day-more");
+  const open = el.classList.toggle("open");
+  btn.textContent = open ? "اطوِ" : "اقرأ المزيد";
+  btn.setAttribute("aria-expanded", String(open));
+});
 
 // Straight into today's reading from the top of the dashboard, instead of
 // scrolling down to the reading card to press its button. If that card
@@ -10771,7 +10806,8 @@ function saveRecordingButton(samples, name) {
   if (!samples || samples.length < QM_RATE) return null;
   const btn = document.createElement("button");
   btn.className = "btn save-recording";
-  btn.textContent = "⬇ احفظ تسجيلي (للمراجعة)";
+  btn.textContent = "⬇ احفظ تسجيلي";
+  btn.title = "احفظ تسجيلك على جهازك لتراجعه";
   btn.addEventListener("click", () => saveRecording(samples, name));
   return btn;
 }

@@ -420,7 +420,6 @@
         <button class="wird-quick-read" id="btn-quick-wird"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6.5c3-1.3 6-1 9 1 3-2 6-2.3 9-1V18c-3-1.3-6-1-9 1-3-2-6-2.3-9-1z"/><path d="M12 7.5V19"/></svg>اقرأ وردك</button>
         <button class="wird-quick-else" id="btn-wird-elsewhere">موضع آخر</button>
       </div>
-      <div class="wird-quick-week" id="wird-quick-week" aria-label="أيام الأسبوع"></div>
     </section>
 
     <div class="dash-tiles needs-data">
@@ -433,16 +432,6 @@
         <span class="dash-tile-icon gold"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M13 2L5 13h6l-1 9 8-11h-6z"/></svg></span>
         <span class="dash-tile-title">تحدّي تعاهد اليوم</span>
         <span class="dash-tile-sub" id="challenge-desc">آيات عشوائية مما حفظت</span>
-      </button>
-      <button class="dash-tile" data-tab="review">
-        <b class="dash-tile-num due" id="dash-due">0</b>
-        <span class="dash-tile-title">مستحقة اليوم</span>
-        <span class="dash-tile-sub" id="dash-due-sub"></span>
-      </button>
-      <button class="dash-tile" data-tab="account">
-        <b class="dash-tile-num streak"><span class="dash-flame"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-3.5 2-5.5.8 1.5 2 2 2 2S10 6 12 3z"/></svg></span><span id="dash-streak">0</span></b>
-        <span class="dash-tile-title">أيام متتالية</span>
-        <span class="dash-tile-sub"><span id="dash-mastered">0</span> آية محفوظة</span>
       </button>
     </div>
     <button class="dash-more needs-data" data-tab="account">كل الإحصائيات وخطة الورد في «حسابي»<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg></button>
@@ -470,6 +459,7 @@
       <h2>💡 معنى تعلّمته اليوم</h2>
       <p class="meaning-day-word" id="meaning-day-word"></p>
       <p class="meaning-day-meaning" id="meaning-day-meaning"></p>
+      <button type="button" class="meaning-day-more hidden" id="meaning-day-more" aria-expanded="false">اقرأ المزيد</button>
       <p class="muted" id="meaning-day-ref"></p>
     </div>
 
@@ -1017,6 +1007,11 @@
     <button id="btn-recite-save-top" class="icon-only-btn recite-save-top" aria-label="احفظ موضعي"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
   </div>
   <span class="recite-pill" id="recite-position"></span>
+  <div class="recite-legend" aria-hidden="true">
+    <span class="ok">تحقّق نطقها</span><span class="bad">خطأ مؤكَّد</span><span class="maybe">محتمل</span><span class="unread">لم تُقرأ</span>
+  </div>
+  <!-- Said where it is seen: at the top, under the place being recited. -->
+  <p class="recite-alert hidden" id="recite-alert" role="alert"></p>
 
   <div class="recite-setup" id="recite-setup">
     <p class="recite-lead">🎙️ سمِّع على الصفحة</p>
@@ -1036,9 +1031,6 @@
 
   <div class="tasmee-body recite-body hidden" id="recite-body">
     <div class="recite-page" id="recite-page"></div>
-    <div class="recite-legend" aria-hidden="true">
-      <span class="ok">تحقّق نطقها</span><span class="bad">خطأ مؤكَّد</span><span class="maybe">محتمل</span><span class="unread">لم تُقرأ</span>
-    </div>
   </div>
 
   <div class="recite-summary hidden" id="recite-summary"></div>
@@ -1048,7 +1040,6 @@
   <div class="tasmee-actions recite-actions hidden" id="recite-actions">
     <!-- A line of its own, above the mic's own state: the mic says whether it
          is hearing, this says whether what it heard belongs here. -->
-    <p class="recite-alert hidden" id="recite-alert"></p>
     <!-- What was wrong in a word just recited - a letter or a vowel - said
          while the reciter goes on. -->
     <p class="recite-fix hidden" id="recite-fix" role="status" aria-live="polite"></p>
