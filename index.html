@@ -293,6 +293,13 @@
         <span class="set-label">تنبيه اللحن<small id="harakat-note">الحروف والحركات · تجريبي</small></span>
         <input type="checkbox" id="harakat-check" checked>
       </label>
+      <!-- The riwaya the text, the recitations and every check follow: one,
+           said here so a reciter of another riwaya knows why «مَلِكِ» (Warsh)
+           is marked short of «مَٰلِكِ». -->
+      <div class="set-row set-inline set-info" id="riwaya-field">
+        <span class="set-label">الرواية<small>المصحف والتسميع وتنبيه اللحن على رواية حفص عن عاصم · مثلًا «مَٰلِكِ» بالمدّ</small></span>
+        <span class="set-badge">حفص عن عاصم</span>
+      </div>
     </div>
 
     <h3 class="set-title">بياناتك</h3>
@@ -1015,7 +1022,7 @@
 
   <div class="recite-setup" id="recite-setup">
     <p class="recite-lead">🎙️ سمِّع على الصفحة</p>
-    <p class="muted">اختر ما تُسمّعه، ثمّ اقرأ من حفظك.</p>
+    <p class="muted">اختر ما تُسمّعه، ثمّ اقرأ من حفظك آيةً آيةً: قِف عند رأس كل آية ولا تصلها بما بعدها.</p>
     <div class="recite-scope" id="recite-scope"></div>
     <div class="recite-range hidden" id="recite-range">
       <label>من آية <input type="number" id="recite-from" min="1" value="1" inputmode="numeric"></label>

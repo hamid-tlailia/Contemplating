@@ -54,6 +54,10 @@ const TAU = {
   lengthen: { sure: 25, maybe: 15 },  // a short vowel drawn out long
 };
 const DROP_MARGIN = 3;
+// Two letters this close (natural log-likelihood) are both named.
+const HEARD_TIE = 3;
+// Letters said in place of a letter that sound alike there: named together.
+const SOUND_ALIKE = { "ص": ["ز", "ظ"] };
 // A letter weak in itself (ه, ء) can sound left out when it was said: it
 // takes far more to call it so.
 const WEAK_DEL = { sure: 20, maybe: 12 };
@@ -390,13 +394,25 @@ function check({ lp, T, V, rowTime, loud, band }, script, words, ends, judge, op
         letters++;
         let best = null, llr = -Infinity, far = null, farLlr = -Infinity;
         const near = CONFUSED[want] || "";
+        const nearScores = {};
         for (const c of CONS) {
           if (c === want) continue;
           const d = alt((a) => { for (let k = p; k <= q; k++) a[at(k)] = ID.get(c); });
-          if (near.includes(c)) { if (d > llr) { llr = d; best = c; } }
+          if (near.includes(c)) { nearScores[c] = Math.round(d * 10) / 10; if (d > llr) { llr = d; best = c; } }
           else if (d > farLlr) { farLlr = d; far = c; }
         }
-        if (near) site("letter", p, llr, { want, heard: best, ctx });
+        // Which letter it was said as is named only as surely as the audio
+        // tells it: a second letter heard nearly as well (ز and ظ for a ص,
+        // where the vowel after keeps the ص's heaviness either way) is named
+        // beside it rather than left out.
+        const runner = Object.entries(nearScores).filter(([c]) => c !== best).sort((a, b) => b[1] - a[1])[0];
+        let heard = best, heard2 = runner && llr - runner[1] < HEARD_TIE ? runner[0] : null;
+        // A ص said voiced: ز and ظ (as most say it, a heavy ز) the audio does
+        // not tell apart after a ص's heavy vowel, so both are named, ز first,
+        // the slip a reciter makes («زراط»).
+        const alike = SOUND_ALIKE[want];
+        if (alike && alike.includes(best)) { heard = alike[0]; heard2 = alike[1]; }
+        if (near) site("letter", p, llr, { want, heard, heard2, alts: nearScores, ctx });
         if (!(near && llr > farLlr)) site("letterFar", p, farLlr, { want, heard: far, ctx });
       }
       if (p >= guard) continue;

@@ -34,10 +34,11 @@ if (!cases.length) { console.log("✓ تُخطّى: لا تسجيلات (tests/.
         const x = audio.slice(Math.max(0, Math.floor((a.at[0] - 0.6) * rate)), Math.ceil((a.at[1] + 0.6) * rate));
         const R = await checkHarakat(x, { surah: spec.surah, ayah: a.ayah }, { freeEnds: true });
         const words = quranWords(state.ayahs[`${spec.surah}:${a.ayah}`].text);
-        res.push({ ayah: a.ayah, skipped: R.skipped, fit: R.fit, flags: R.flags.map((f) => ({ word: f.word, kind: f.kind, sure: f.sure, llr: f.llr, w: words[f.word] })) });
+        res.push({ ayah: a.ayah, skipped: R.skipped, fit: R.fit, flags: R.flags.map((f) => ({ word: f.word, kind: f.kind, sure: f.sure, llr: f.llr, w: words[f.word], heard: f.heard, heard2: f.heard2, alts: f.alts })) });
       }
       return res;
     }, { spec, wav });
+    if (process.env.LAHN_DUMP) console.log(JSON.stringify(out.map((r) => ({ ayah: r.ayah, flags: r.flags })), null, 1));
     let tp = 0, fn = 0, fp = 0;
     const lines = [];
     out.forEach((r, i) => {

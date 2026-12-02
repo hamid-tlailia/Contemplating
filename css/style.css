@@ -5798,6 +5798,17 @@ details.set-row[open] > summary .row-chev { transform: rotate(-90deg); }
 }
 .set-toggle { cursor: pointer; }
 .set-action { cursor: pointer; }
+.set-info { cursor: default; }
+.set-badge {
+  flex: none;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--gold-wash, color-mix(in srgb, var(--primary) 10%, var(--surface)));
+  color: var(--ink-gold, var(--primary));
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .set-foot { margin-top: 16px; }
 .settings-legal { display: flex; justify-content: center; gap: 18px; margin-top: 14px; }
 /* The drawers are rows now, not boxes of their own. */
@@ -6956,3 +6967,6 @@ body:has(#mushaf-reader-overlay:not(.modal-closed)) .theme-fab { left: 64px; }
 .recite-overlay > .recite-legend { margin: 8px 14px 0; }
 .recite-overlay:has(#recite-body.hidden) > .recite-legend,
 .recite-overlay.recite-done > .recite-legend { display: none; }
+
+/* Said under the verdict when ayahs were joined: why the join was not counted. */
+.rs-card .rs-note { margin: 10px 0 2px; font-size: 12.5px; line-height: 1.7; color: var(--muted); }
