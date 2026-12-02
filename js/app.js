@@ -1733,6 +1733,12 @@ function looksLatinOnly(s) {
 // Quick-facts strip (revelation place, ayah count, English name) - all of it
 // already sits in the surah list response we fetch anyway, so this is a
 // pure formatting helper rather than a new API call.
+// A surah's name for a line of the interface: «سورة البقرة», without the
+// vowel marks and the wasla the mushaf's own heading carries.
+function plainSurahName(name) {
+  return String(name || "").replace(/[\u064B-\u065F\u0670\u06D6-\u06ED]/g, "").replace(/\u0671/g, "\u0627").trim();
+}
+
 function renderSurahInfoCaption(elementId, meta) {
   const el = document.getElementById(elementId);
   if (!el) return;
@@ -2097,6 +2103,7 @@ function switchTab(tab, { fromHistory = false, from = null } = {}) {
   syncFooterVisibility();
   // حسابي shows the numbers renderDashboard keeps, so it is drawn by it too.
   if (tab === "dashboard" || tab === "account") renderDashboard();
+  if (tab === "browse") renderBrowseMine();
   if (tab === "review" && !isChallengeMode && !isEphemeralReview) startReviewSession();
   if (tab === "learn") loadLearnAyah();
   // Opening a tab starts at its top. The remembered per-tab offset is only
@@ -2386,6 +2393,7 @@ function renderDashboard() {
 
 
   renderPendingCard();
+  renderBrowseMine();
   renderSurahProgress();
   renderMushafMap();
   renderActivityCalendar();
@@ -2934,6 +2942,41 @@ function renderVerseOfTheDay() {
   document.getElementById("verse-day-ref").textContent = ref;
 }
 
+// «سُوَرك» in تصفّح: each surah in the plan, a ring for how much of it is
+// memorized, and the whole ones set apart in gold. Pressing one opens it in
+// the form above.
+function renderBrowseMine() {
+  const box = document.getElementById("browse-mine-list");
+  if (!box) return;
+  const groups = new Map();
+  Object.values(state.ayahs).forEach((i) => {
+    if (i.learningStage !== "srs" && i.learningStage !== "learning") return;
+    if (!groups.has(i.surah)) groups.set(i.surah, { name: i.surahName || `سورة ${i.surah}`, mem: 0, learning: 0 });
+    const g = groups.get(i.surah);
+    if (i.learningStage === "srs" && !i.temporary) g.mem++; else if (i.learningStage === "learning") g.learning++;
+  });
+  document.getElementById("browse-mine").classList.toggle("hidden", !groups.size);
+  const C = 2 * Math.PI * 15;
+  box.innerHTML = [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([n, g]) => {
+    const meta = (surahListCache || []).find((x) => x.number === n);
+    const total = meta ? meta.numberOfAyahs : g.mem + g.learning;
+    const pct = Math.min(100, Math.round((g.mem / Math.max(1, total)) * 100));
+    const whole = g.mem >= total;
+    const sub = whole ? `${total} آيات · محفوظة كاملة`
+      : `${g.mem} من ${total} آية${g.learning ? ` · ${g.learning === 1 ? "آيةٌ" : `${g.learning} آيات`} قيد الحفظ` : ""}`;
+    const mark = whole
+      ? `<span class="bm-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>`
+      : `<svg class="bm-ring" viewBox="0 0 38 38" role="img" aria-label="${pct}٪"><circle cx="19" cy="19" r="15"/><circle class="on" cx="19" cy="19" r="15" stroke-dasharray="${(C * pct / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 19 19)"/></svg>`;
+    return `<button type="button" class="bm-row${whole ? " whole" : ""}" data-surah="${n}">${mark}
+      <span class="bm-text"><span class="bm-name">${g.name}</span><span class="bm-sub">${sub}</span></span>
+      <span class="bm-pct">${pct}٪</span></button>`;
+  }).join("");
+  box.querySelectorAll(".bm-row").forEach((b) => b.addEventListener("click", () => {
+    if (browseSurahCombo) browseSurahCombo.setValue(Number(b.dataset.surah));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }));
+}
+
 // The top of the dashboard: one line about the day, and the four tiles
 // under the wird card. Everything here is a summary of numbers the stats in
 // حسابي already hold - kept in one place so the two never disagree.
@@ -2948,14 +2991,14 @@ function renderDashboardSummary({ dueCount, masteredCount }) {
   const dueSurahs = [...new Set(Object.values(state.ayahs)
     .filter((i) => i.learningStage === "srs" && i.due <= today)
     .sort((x, y) => x.surah - y.surah)
-    .map((i) => (i.surahName || `سورة ${i.surah}`).replace(/^سُورَةُ\s*/, "")))];
+    .map((i) => plainSurahName(i.surahName || `سورة ${i.surah}`).replace(/^سورة\s*/, "")))];
   set("dash-due-sub", dueCount > 0 ? dueSurahs.slice(0, 2).join(" · ") : "لا شيء الآن");
   set("dash-streak", String(computeStreak()));
   set("dash-mastered", String(masteredCount));
   renderVerseOfTheDay();
   const p = state.learningPointer;
   const meta = p && (surahListCache || []).find((x) => x.number === p.surah);
-  set("dash-learn-sub", p ? `${meta ? meta.name : `سورة ${p.surah}`} · الآية ${p.ayah}` : "");
+  set("dash-learn-sub", p ? `${meta ? plainSurahName(meta.name) : `سورة ${p.surah}`} · الآية ${p.ayah}` : "");
   const dueTile = document.getElementById("dash-due");
   if (dueTile) dueTile.classList.toggle("zero", dueCount === 0);
 }
@@ -2985,7 +3028,7 @@ function renderWirdQuick({ counts, open, target, todayCount, pct }) {
     const surah = selectedMushafSurah || (ptr && ptr.surah);
     const meta = surah && (surahListCache || []).find((x) => x.number === surah);
     const ayah = Number(document.getElementById("mushaf-from").value) || (ptr && ptr.ayah) || 1;
-    if (meta) fromText = `تكمل من <b>${meta.name.replace(/^سُورَةُ\s*/, "")}، الآية ${ayah}</b>`;
+    if (meta) fromText = `تكمل من <b>${plainSurahName(meta.name).replace(/^سورة\s*/, "")}، الآية ${ayah}</b>`;
   }
   document.getElementById("wird-quick-left").innerHTML = [leftText, fromText].filter(Boolean).join(" · ");
   const pledge = document.getElementById("wird-quick-pledge");
@@ -3599,7 +3642,7 @@ function renderMushafReaderPage() {
   // how far through today's pages this one is.
   const firstAyah = page.ayahs[0] || {};
   const surahTitle = document.getElementById("reader-surah-title");
-  if (surahTitle) surahTitle.textContent = surahDisplayName(firstAyah.surahNumberForReader).replace(/^سُورَةُ\s*/, "سورة ");
+  if (surahTitle) surahTitle.textContent = plainSurahName(surahDisplayName(firstAyah.surahNumberForReader));
   document.getElementById("mushaf-reader-page-label").textContent =
     [(() => {
       const juz = firstAyah.juz || (page.pageNumber && typeof MUSHAF_PAGE_JUZ !== "undefined" ? MUSHAF_PAGE_JUZ[page.pageNumber - 1] : null);
@@ -4092,14 +4135,19 @@ function setupSurahCombo(containerId, inputId, listId, surahs, onSelect) {
   return { setValue };
 }
 
+let browseSurahCombo = null;
 async function initBrowseTab() {
   const loadSurahs = async () => {
     const surahs = await fetchSurahList();
-    setupSurahCombo("surah-combo", "surah-combo-input", "surah-combo-list", surahs, (surahNumber, meta) => {
+    const onSelect = (surahNumber, meta) => {
       selectedBrowseSurah = surahNumber;
       selectedBrowseSurahName = meta.name;
       loadBrowseSurah(surahNumber);
-    }).setValue(surahs[0].number);
+    };
+    const combo = setupSurahCombo("surah-combo", "surah-combo-input", "surah-combo-list", surahs, onSelect);
+    combo.setValue(surahs[0].number);
+    // «سُوَرك» opens a surah here, the way choosing it from the list does.
+    browseSurahCombo = { setValue: (n) => { const meta = surahs.find((x) => x.number === n); if (!meta) return; combo.setValue(n); onSelect(n, meta); } };
 
     selectedBrowseSurah = surahs[0].number;
     selectedBrowseSurahName = surahs[0].name;
@@ -4269,7 +4317,8 @@ function updateAddRangeButton() {
   btn.disabled = false;
   // Names the destination as well as the count, so what the toggle decided is
   // legible from the button you are about to press.
-  btn.textContent = `إضافة ${ayahCountLabel(plan.toAdd.length)} إلى ${addIntent() === "review" ? "المراجعة" : "الحفظ"}`;
+  btn.textContent = `أضف ${ayahCountLabel(plan.toAdd.length)}`;
+  btn.title = addIntent() === "review" ? "تُضاف إلى المراجعة" : "تُضاف إلى الحفظ";
 }
 
 // Searches the whole Quran (not just the pre-selected surah) via
@@ -4663,7 +4712,7 @@ function openVoiceModal(correctText, onSuccess, { continueOnLowAccuracy = false,
   const refEl = document.getElementById("voice-modal-ref");
   if (refEl) {
     const k = voiceModalRef || (ref && ref.surah ? { surah: +ref.surah, ayah: +ref.ayah } : null);
-    refEl.textContent = k && k.surah ? `${surahDisplayName(k.surah).replace(/^سُورَةُ\s*/, "سورة ")} · الآية ${k.ayah}` : "";
+    refEl.textContent = k && k.surah ? `${plainSurahName(surahDisplayName(k.surah))} · الآية ${k.ayah}` : "";
   }
   document.getElementById("voice-modal-overlay").classList.remove("modal-closed");
 }
@@ -6472,13 +6521,20 @@ async function loadLearnAyah() {
     setLearnMode(rotation[round % rotation.length]);
   }
 
-  document.getElementById("learn-ref").textContent = `${meta.name} - الآية ${pointer.ayah}`;
+  document.getElementById("learn-ref").textContent = `${plainSurahName(meta.name)} · الآية ${pointer.ayah}`;
   renderSimilarButton("btn-learn-similar", pointer.surah, pointer.ayah);
   renderLearnRoundInfo();
   renderLearnDetourBanner();
   renderBalanceBanner();
   updateRoundDots(item.roundStreak || 0);
   renderSurahInfoCaption("learn-surah-info", meta);
+  // Under the ayah, inside its frame, as drawn: its number in a ring, and
+  // where it was revealed and which surah it is.
+  const foot = document.getElementById("learn-ayah-foot");
+  if (foot) {
+    const place = meta.revelationType === "Meccan" ? "مكية" : meta.revelationType === "Medinan" ? "مدنية" : "";
+    foot.innerHTML = `<span class="learn-ayah-num">${pointer.ayah}</span><span>${[place, plainSurahName(meta.name)].filter(Boolean).join(" · ")}</span>`;
+  }
 
   const audio = document.getElementById("learn-audio");
   audio.src = audioSrcFor(ayahObj.number);
@@ -7232,9 +7288,12 @@ function setupAudioControls(prefix, audioId) {
     audio.currentTime = 0;
     setLoading(false);
   });
+  repeatBtn.setAttribute("aria-pressed", "false");
   repeatBtn.addEventListener("click", () => {
     audio.loop = !audio.loop;
     repeatBtn.classList.toggle("active", audio.loop);
+    repeatBtn.setAttribute("aria-pressed", String(audio.loop));
+    showToast(audio.loop ? "🔁 التكرار مُفعَّل — تُعاد الآية حتى توقفه" : "التكرار متوقّف");
   });
   // Driven by the element's own events rather than a separate flag, so a
   // play started elsewhere (a reciter change resuming playback) shows the
@@ -8702,6 +8761,9 @@ function closeReciteSession() {
 }
 
 function showReciteSetup() {
+  document.getElementById("recite-overlay").classList.remove("recite-done");
+  const title = document.getElementById("recite-title");
+  if (title) title.textContent = "التسميع";
   document.getElementById("recite-setup").classList.remove("hidden");
   document.getElementById("recite-body").classList.add("hidden");
   document.getElementById("recite-actions").classList.add("hidden");
@@ -8825,6 +8887,9 @@ function saveRecitePlace() {
     "تفتح السورة من هنا في المرّة القادمة.");
 }
 
+// Where this sitting began: until a word has been recited past it there is
+// no result to show, so «أنهِ واعرض النتيجة» waits.
+let reciteSessionStart = 0;
 function startRecitePage(opts) {
   const items = reciteItemsForScope(reciteScope);
   if (!items.length) return;
@@ -8877,6 +8942,10 @@ function startRecitePage(opts) {
     reciteBreathStart = recitePointer;
   }
   reciteStartAyah = currentReciteAyahIndex();
+  reciteSessionStart = recitePointer;
+  document.getElementById("recite-overlay").classList.remove("recite-done");
+  const titleEl = document.getElementById("recite-title");
+  if (titleEl) titleEl.textContent = "التسميع";
 
   document.getElementById("recite-setup").classList.add("hidden");
   document.getElementById("recite-summary").classList.add("hidden");
@@ -9393,11 +9462,15 @@ function updateRecitePosition() {
   // As drawn: the surah and the ayah being recited, and where that is in
   // the whole of what was chosen.
   const at = recitePlan[Math.min(done, recitePlan.length - 1)] || {};
-  const name = at.surah ? surahDisplayName(at.surah).replace(/^سُورَةُ\s*/, "سورة ") : "";
+  const name = at.surah ? plainSurahName(surahDisplayName(at.surah)) : "";
   const k = Math.min(done + 1, recitePlan.length);
+  const oneSurah = recitePlan.every((a) => a.surah === recitePlan[0].surah);
+  const lastAyah = recitePlan[recitePlan.length - 1] ? recitePlan[recitePlan.length - 1].ayah : 0;
   document.getElementById("recite-position").textContent = name
-    ? `${name} · الآية ${at.ayah}${recitePlan.length > 1 ? ` · ${k} من ${recitePlan.length}` : ""}`
+    ? (oneSurah ? `${name} · الآية ${at.ayah} من ${lastAyah}` : `${name} · الآية ${at.ayah} · ${k} من ${recitePlan.length}`)
     : `${k} / ${recitePlan.length}`;
+  const finish = document.getElementById("btn-recite-finish");
+  if (finish) finish.classList.toggle("hidden", recitePointer <= reciteSessionStart);
 }
 
 // ── الكتابة الحيّة ─────────────────────────────────────────────────────
@@ -10584,20 +10657,23 @@ function lahnWordHTML(word, f) {
 // written and says what was wrong in it; it stays a while, then goes - the
 // word keeps its mark, and tapping it says it again.
 let reciteFixTimer = null;
+// As drawn: the button to hear it, then the word with the letter set apart
+// and what kind of error it is and where, and under them what was read.
+const PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>';
 function reciteFixLine(h, i) {
   const a = recitePlan[h.ai];
   const word = (a && a.words[h.word]) || "";
   const where = lahnWhere(h, word);
-  return `<span class="recite-fix-word">${lahnWordHTML(word, h)}</span>
-    <span class="lahn-kind${h.sure ? "" : " maybe"}">${LAHN_KIND[h.kind] || ""}${h.sure ? "" : " · محتمل"}</span>
-    ${harakatNote(h)}${where ? ` (${where})` : ""}.${h.at != null ? ` <small class="muted">${fmtClock(h.at)}</small>` : ""}
-    ${h.clip ? `<button class="lahn-play" data-i="${i}" aria-label="اسمع قراءتك">▶</button>` : ""}`;
+  return `<span class="fix-row${h.sure ? "" : " maybe"}">${h.clip ? `<button class="lahn-play" data-i="${i}" aria-label="اسمع قراءتك">${PLAY_SVG}</button>` : ""}
+    <span class="fix-body"><span class="fix-top"><span class="recite-fix-word">${lahnWordHTML(word, h)}</span>
+    <span class="lahn-kind${h.sure ? "" : " maybe"}">${LAHN_KIND[h.kind] || ""}${h.sure ? "" : " · محتمل"}${where ? ` · ${where}` : ""}</span></span>
+    <span class="fix-note">${harakatNote(h)}${h.at != null ? ` <small>${fmtClock(h.at)}</small>` : ""}</span></span></span>`;
 }
 function showReciteFix(list) {
   const el = document.getElementById("recite-fix");
   if (!el) return;
   const shown = list.slice(0, 2);
-  el.innerHTML = shown.map(reciteFixLine).join("<br>") + (list.length > 2 ? ` <small>(+${list.length - 2})</small>` : "");
+  el.innerHTML = shown.map(reciteFixLine).join("") + (list.length > 2 ? ` <small class="fix-more">(+${list.length - 2})</small>` : "");
   el.querySelectorAll(".lahn-play").forEach((btn) => btn.addEventListener("click", (ev) => { ev.stopPropagation(); playLahnClip(shown[+btn.dataset.i].clip); }));
   el.classList.remove("hidden");
   // Played again each time, so a second correction is seen to be a new one.
@@ -10611,9 +10687,40 @@ function hideReciteFix() {
   if (el) el.classList.add("hidden");
 }
 
+const LAHN_LETTER_KINDS = new Set(["letter", "letterFar", "del", "shadda"]);
+function renderReciteResultCard() {
+  const box = document.getElementById("recite-summary");
+  const card = box && box.querySelector(".rs-card");
+  if (!card) return;
+  const total = recitePlan.length, reached = Number(box.dataset.reached || 0), missed = Number(box.dataset.missed || 0);
+  const count = (letters, sure) => reciteHarakat.filter((h) => LAHN_LETTER_KINDS.has(h.kind) === letters && h.sure === sure).length;
+  const sureL = count(true, true), maybeL = count(true, false), sureV = count(false, true), maybeV = count(false, false);
+  const ran = reciteVerified.size + reciteHarakatAt.size > 0;
+  const ICON = {
+    ok: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M7.5 12.5l3 3 6-6" fill="none" stroke="#fffcf5" stroke-width="2.2" stroke-linecap="round"/></svg>',
+    bad: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M12 7v6M12 16.5v.5" fill="none" stroke="#fffcf5" stroke-width="2.2" stroke-linecap="round"/></svg>',
+  };
+  const line = (label, text, cls) => `<div class="rs-row"><span class="rs-label">${label}</span><span class="rs-value ${cls}">${text}${ICON[cls === "ok" ? "ok" : "bad"]}</span></div>`;
+  const errs = (sure, maybe) => {
+    const t = sure ? (sure === 1 ? "خطأ واحد" : `${sure} أخطاء`) : "سليمة";
+    return [t + (maybe ? ` · محتمل ${maybe}` : ""), sure ? "bad" : maybe ? "maybe" : "ok"];
+  };
+  const grade = missed === 0 ? "ممتاز" : missed === 1 ? "جيد" : "يحتاج مراجعة";
+  let html = line("الحفظ", `${reached} من ${ayahCountLabel(total)} · ${grade}`, missed ? (missed > 1 ? "bad" : "maybe") : "ok");
+  if (ran) {
+    const [lt, lc] = errs(sureL, maybeL), [vt, vc] = errs(sureV, maybeV);
+    html += line("الحروف", lt, lc) + line("الحركات", vt, vc);
+    const wrong = reciteHarakatAt.size;
+    const pct = Math.round(100 * reciteVerified.size / Math.max(1, reciteVerified.size + wrong));
+    html += `<div class="rs-row rs-total"><span class="rs-label">النطق والتشكيل</span><span class="rs-value rs-pct">${pct}٪<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg></span></div>`;
+  }
+  card.innerHTML = html;
+}
+
 function renderReciteHarakatSummary() {
   const box = document.getElementById("recite-summary");
   if (!box) return;
+  renderReciteResultCard();
   let el = box.querySelector(".recite-harakat-list");
   if (!reciteHarakat.length) { if (el) el.remove(); return; }
   if (!el) {
@@ -10629,14 +10736,13 @@ function renderReciteHarakatSummary() {
     const a = recitePlan[h.ai];
     const word = a.words[h.word] || "";
     const where = lahnWhere(h, word);
-    return `<div class="recite-missed-row lahn-row${h.sure ? "" : " maybe"}"><span class="recite-missed-ref">${a.surahName} : ${a.ayah}</span>
-      <span class="recite-harakat-word"><b>${lahnWordHTML(word, h)}</b> <span class="lahn-kind${h.sure ? "" : " maybe"}">${LAHN_KIND[h.kind] || ""}</span>
-      ${harakatNote(h)}${where ? ` (${where})` : ""}${h.at != null ? ` <small class="muted">${fmtClock(h.at)}</small>` : ""}</span>
-      ${h.clip ? `<button class="lahn-play" data-i="${i}" aria-label="اسمع قراءتك">▶</button>` : ""}</div>`;
+    return `<div class="rs-err${h.sure ? "" : " maybe"}">${h.clip ? `<button class="lahn-play" data-i="${i}" aria-label="اسمع قراءتك">${PLAY_SVG}</button>` : ""}
+      <span class="fix-body"><span class="fix-top"><span class="recite-fix-word">${lahnWordHTML(word, h)}</span>
+      <span class="rs-err-kind">· ${h.sure ? LAHN_KIND[h.kind] || "" : "محتمل · اسمعه"} · الآية ${a.ayah}${where && h.sure ? ` · ${where}` : ""}</span></span>
+      <span class="fix-note">${harakatNote(h)}${h.at != null ? ` <small>${fmtClock(h.at)}</small>` : ""}</span></span></div>`;
   };
   const list = [...sure, ...maybe];
-  el.innerHTML = (sure.length ? `<p class="recite-harakat-title">أخطاء اللحن <small class="muted">(تجريبي)</small></p>` + sure.map((h) => row(h, list.indexOf(h))).join("") : "") +
-    (maybe.length ? `<p class="recite-harakat-title maybe">يحتاج أن تسمعه <small class="muted">— محتمل، غير مؤكَّد</small></p>` + maybe.map((h) => row(h, list.indexOf(h))).join("") : "");
+  el.innerHTML = sure.map((h) => row(h, list.indexOf(h))).join("") + maybe.map((h) => row(h, list.indexOf(h))).join("");
   el.querySelectorAll(".lahn-play").forEach((btn) => btn.addEventListener("click", () => playLahnClip(list[+btn.dataset.i].clip)));
 }
 
@@ -10762,26 +10868,61 @@ function finishRecitePage() {
   const list = [...missedAyahs.values()];
   const peeks = [...peekedAyahs.values()];
   const peekWords = peeks.reduce((n, a) => n + a.words.length, 0);
+  // The result is a page of its own, as drawn: its own title in the bar,
+  // the mark, a word for how it went, the four lines of the verdict, what
+  // was wrong one card at a time, and what to do next.
+  document.getElementById("recite-overlay").classList.add("recite-done");
+  const title = document.getElementById("recite-title");
+  if (title) title.textContent = "نتيجة التسميع";
+  const whole = reached >= recitePlan.length;
+  const clean = whole && !list.length;
+  const oneSurah = recitePlan.every((a) => a.surah === recitePlan[0].surah);
+  const doneLine = whole && oneSurah
+    ? `قرأتَ ${plainSurahName(recitePlan[0].surahName)} كاملةً`
+    : `قرأتَ ${ayahCountLabel(Math.min(reached, recitePlan.length))} من ${ayahCountLabel(recitePlan.length)}`;
+  const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.5" height="14" rx="1.2"/><rect x="13.5" y="5" width="3.5" height="14" rx="1.2"/></svg>';
   box.innerHTML = `
-    <p class="recite-summary-lead">${reached >= recitePlan.length ? "🌿 أتممتَ الصفحة" : "توقّفت هنا"}</p>
-    <p class="muted">قرأتَ ${ayahCountLabel(Math.min(reached, recitePlan.length))} من ${ayahCountLabel(recitePlan.length)}${
-      list.length ? ` · تعثّرتَ في ${ayahCountLabel(list.length)}` : " · بلا تعثّر"
-    }${peekWords ? ` · كشفتَ ${wordCountLabel(peekWords)}` : ""}.</p>
+    <div class="rs-hero">
+      <span class="rs-badge${whole ? "" : " stop"}" aria-hidden="true"><span>${whole ? CHECK : PAUSE}</span></span>
+      <h2 class="recite-summary-lead">${clean ? "أحسنت!" : whole ? "أتممتَ الصفحة" : "توقّفت هنا"}</h2>
+      <p class="rs-sub">${doneLine}${list.length ? ` · تعثّرتَ في ${ayahCountLabel(list.length)}` : " · بلا تعثّر"}${peekWords ? ` · كشفتَ ${wordCountLabel(peekWords)}` : ""}</p>
+    </div>
+    <section class="rs-card" aria-label="تفاصيل التقييم"></section>
     <div class="recite-missed-list"></div>
     <div class="recite-summary-actions">
-      <button class="btn" id="btn-recite-again">أعِد</button>
-      <button class="btn primary${list.length || peeks.length ? "" : " hidden"}" id="btn-recite-review">راجع ما تعثّرتَ فيه</button>
+      <button class="btn primary rs-review${list.length || peeks.length || reciteHarakat.length ? "" : " hidden"}" id="btn-recite-review">راجع ما أخطأت فيه</button>
+      <div class="rs-pair">
+        <button class="btn" id="btn-recite-again">أعِد التسميع</button>
+        <button class="btn${reciteHarakat.length ? "" : " hidden"}" id="btn-recite-fine">قراءتي صحيحة</button>
+      </div>
     </div>`;
+  box.dataset.reached = String(Math.min(reached, recitePlan.length));
+  box.dataset.missed = String(list.length);
   const missedBox = box.querySelector(".recite-missed-list");
   const row = (a, peeked) => {
     const el = document.createElement("div");
     el.className = `recite-missed-row${peeked ? " recite-peeked-row" : ""}`;
-    el.innerHTML = `<span class="recite-missed-ref">${a.surahName} : ${a.ayah}</span>
-      <span class="recite-missed-words">${peeked ? "👁 " : ""}${a.words.slice(0, 4).join(" · ")}</span>`;
+    el.innerHTML = `<span class="recite-missed-ref">${peeked ? "كشفتَ" : "تجاوزتَ"} · الآية ${a.ayah}</span>
+      <span class="recite-missed-words">${a.words.slice(0, 4).join(" · ")}</span>`;
     missedBox.appendChild(el);
   };
   list.forEach((a) => row(a, false));
   peeks.filter((a) => !missedAyahs.has(a.key)).forEach((a) => row(a, true));
+  renderReciteResultCard();
+  box.querySelector("#btn-recite-fine").addEventListener("click", () => {
+    // The person's word against the engine's: the warnings on this page are
+    // taken down (they never changed a grade, and nothing else changes now).
+    const marked = [...reciteHarakatAt, ...reciteMaybeAt];
+    reciteHarakat = [];
+    reciteHarakatAt.clear();
+    reciteMaybeAt.clear();
+    marked.forEach((k) => paintSlot(k));
+    renderReciteHarakatSummary();
+    box.querySelector("#btn-recite-fine").classList.add("hidden");
+    if (!list.length && !peeks.length) box.querySelector("#btn-recite-review").classList.add("hidden");
+    showToast("أُزيلت تنبيهات اللحن من هذه الصفحة");
+  });
   renderReciteHarakatSummary();
   if (reciteLastRecording) {
     const btn = saveRecordingButton(reciteLastRecording.samples, reciteLastRecording.name);
@@ -10824,6 +10965,7 @@ on("btn-open-recite", "click", () => openReciteSession());
 on("btn-recite-close", "click", reciteClosePressed);
 on("btn-recite-start", "click", () => startRecitePage());
 on("btn-recite-save", "click", saveRecitePlace);
+on("btn-recite-save-top", "click", saveRecitePlace);
 on("btn-recite-mic", "click", toggleReciteListening);
 on("btn-recite-finish", "click", finishRecitePage);
 // Typed in rather than nudged, a number can be anything; the span is what
@@ -13095,12 +13237,17 @@ function setupFloatingSettingsButton() {
     // intersecting", and at the top of the page nothing changes afterwards
     // to correct it - which left the button showing over its own header.
     const headerVisible = header.getBoundingClientRect().bottom > 0;
+    // Typing: the keyboard is up and the screen is short; the two floating
+    // buttons would sit on the ayah being typed into.
+    const a = document.activeElement;
+    const typing = !!(a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable) && a.type !== "checkbox");
     // Same coordinates in every state, so it reads as one button staying
     // put rather than moving around (the reader header reserves room for
     // it - see .mushaf-reader-header).
-    fab.classList.toggle("visible", !blocked && (readerOpen || !headerVisible));
+    const show = !blocked && !typing && (readerOpen || !headerVisible);
+    fab.classList.toggle("visible", show);
     const themeFab = document.getElementById("btn-theme-floating");
-    if (themeFab) themeFab.classList.toggle("visible", !blocked && (readerOpen || !headerVisible));
+    if (themeFab) themeFab.classList.toggle("visible", show);
   }
 
   // The observer is only a trigger - it fires exactly when the header
@@ -13115,6 +13262,8 @@ function setupFloatingSettingsButton() {
 
   requestAnimationFrame(update);
   window.addEventListener("load", update);
+  document.addEventListener("focusin", update);
+  document.addEventListener("focusout", () => setTimeout(update, 0));
 }
 
 // The other half of the scroll lock (the CSS carries the rest): while any
