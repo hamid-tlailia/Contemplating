@@ -23,13 +23,19 @@ const EXPECT = { 1: [7, 0, 0], 2: [6, 1, 0], 3: [6, 1, 1], 4: [7, 0, 1], 5: [7, 
         const said = states.filter((x) => x === "said").length;
         if (said < prevSaid) monotonic = false;
         states.forEach((st, i) => { if (prevStates[i] === "said" && st !== "said") monotonic = false; });
-        // Nothing of a word not yet said is in the page - not shown, not hidden.
-        slots.forEach((s, i) => { if (states[i] !== "said" && s.textContent) revealed.push(i); });
+        // Nothing of a word not yet said is in the page - not shown, not hidden -
+        // except the one being said (الكتابة الحيّة): at the reciter's place, and
+        // only once the start of it has been heard.
+        slots.forEach((s, i) => {
+          if (states[i] === "said" || !s.textContent) return;
+          if (states[i] === "hearing" && i === voiceLive.pointer) return;
+          revealed.push(i);
+        });
         prevSaid = said; prevStates = states;
-        trace.push(states.map((x) => ({ said: "■", missed: "✕", next: "▸", waiting: "·" }[x])).join(""));
+        trace.push(states.map((x) => ({ said: "■", missed: "✕", next: "▸", hearing: "◐", waiting: "·" }[x])).join(""));
       }
       const allText = document.getElementById("voice-live").textContent;
-      const leaked = quran.filter((w, i) => prevStates[i] !== "said" && allText.includes(w));
+      const leaked = quran.filter((w, i) => prevStates[i] !== "said" && prevStates[i] !== "hearing" && allText.includes(w));
       const widths = new Set([...document.querySelectorAll("#voice-live-words .vl-waiting, #voice-live-words .vl-next, #voice-live-words .vl-missed")].map((s) => Math.round(s.getBoundingClientRect().width)));
       return { n: quran.length, said: voiceLive.pointer - voiceLive.stumbles.size, missed: voiceLive.stumbles.size, extras: voiceLive.stream.extras,
         count: document.getElementById("voice-live-count").textContent, monotonic, revealed, leaked, widths: [...widths], trace: trace.slice(-4) };

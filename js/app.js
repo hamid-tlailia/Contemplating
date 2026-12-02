@@ -906,10 +906,8 @@ function renderPointsDisplay() {
   const shown = done ? lifetimePoints() : state.points;
   const el = document.getElementById("points-display");
   if (el) { el.textContent = compactNumber(shown); el.title = `${shown}`; }
-  const headerEl = document.getElementById("header-points-value");
-  if (headerEl) { headerEl.textContent = compactNumber(shown); headerEl.title = `${shown}`; }
-  const accountEl = document.getElementById("account-points-value");
-  if (accountEl) { accountEl.textContent = compactNumber(shown); accountEl.title = `${shown}`; }
+  // The total is kept in the settings sheet alone (beside what it buys), not
+  // in the bar over every page.
   const note = document.getElementById("points-note");
   if (note) {
     const cheapest = cheapestUnowned();
@@ -2400,9 +2398,6 @@ function renderDashboard() {
 // format) rather than a single letter - single letters like ح/خ/ج look too
 // similar to tell apart at a glance in a small circle.
 const WIRD_DAY_FULL = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"]; // Sun..Sat, matches Date#getDay()
-// One letter each, for the strip on the dashboard: the letter that sets the
-// day apart, since all but two of the names begin with ال.
-const WIRD_DAY_LETTER = ["ح", "ن", "ث", "ر", "خ", "ج", "س"];
 
 // ---------- The when/where commitment ("عهد الورد") ----------
 //
@@ -2897,7 +2892,7 @@ function renderWirdCard() {
       const dayEl = document.createElement("div");
       dayEl.className = `wird-day${met ? " met" : ""}${isToday ? " today" : ""}${upcoming ? " upcoming" : ""}`;
       dayEl.title = upcoming ? `${iso}: لم يحن بعد` : (open ? `${iso}: ${count}` : `${iso}: ${count}/${target}`);
-      dayEl.innerHTML = `<i></i>${WIRD_DAY_LETTER[d.getDay()]}`;
+      dayEl.innerHTML = `<i></i>${WIRD_DAY_FULL[d.getDay()]}`;
       weekEl.appendChild(dayEl);
       if (isToday) todayEl = dayEl;
     }
@@ -3018,7 +3013,7 @@ function renderWirdQuick({ counts, open, target, todayCount, pct }) {
       const c = counts[iso] || 0;
       const met = iso <= today && (open ? c > 0 : c >= target);
       const cls = `${met ? " met" : ""}${iso === today ? " today" : ""}${iso > today ? " upcoming" : ""}`;
-      html += `<span class="wq-day${cls}" title="${WIRD_DAY_FULL[d.getDay()]}"><i></i>${WIRD_DAY_LETTER[d.getDay()]}</span>`;
+      html += `<span class="wq-day${cls}"><i></i>${WIRD_DAY_FULL[d.getDay()]}</span>`;
     }
     week.innerHTML = html;
   }
@@ -5073,13 +5068,19 @@ function renderVoiceEngineNote() {
     : "يُنزَّل مرّةً (٢٢ ميغابايت) عند أوّل تسميع";
 }
 
-// Chosen in an earlier visit: started quietly once the app has settled, so
-// the first recitation does not wait for it.
-// Only for someone who chose it: by default it downloads at the first
-// recitation, not on every phone that opens the app.
+// The Quran model is the engine wherever it can run, and it is fetched as
+// soon as the app has settled on its first opening - so the first
+// recitation never waits for it - and from the cache on every opening after.
+// Then the model that listens for letters and vowels, one after the other
+// rather than both at once. Not on a connection that asks to save data:
+// there it waits for the first recitation, as before.
 function preloadQuranModel() {
-  if (state.voiceEngine !== "model" || !quranModelSupported()) return;
-  const go = () => loadQuranModel().catch(() => {});
+  if (voiceEngine() !== "model" || !quranModelSupported()) return;
+  const saveData = navigator.connection && navigator.connection.saveData;
+  if (saveData && state.voiceEngine !== "model") return;
+  const go = () => loadQuranModel()
+    .then(() => { if (harakatChosen()) return loadHarakatModel(); })
+    .catch(() => {});
   if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 5000 }); else setTimeout(go, 3000);
 }
 
@@ -5244,7 +5245,8 @@ function renderHarakatField() {
     : "الحروف والحركات · تجريبي · يُنزَّل عند أوّل تسميع";
 }
 function preloadHarakatModel() {
-  if (state.harakatCheck !== true || !harakatChosen()) return;
+  // Fetched after the recitation model, by preloadQuranModel.
+  if (state.harakatCheck !== true || !harakatChosen() || quranModel.state !== "ready") return;
   const go = () => loadHarakatModel().catch(() => {});
   if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 8000 }); else setTimeout(go, 5000);
 }
@@ -5357,6 +5359,12 @@ const QM_TICK = 350;
 // Measured (tests/model-sync.test.js, 180 words): at 0.3 s «وَمِن شَرِّ» was
 // written before it was said; at 0.4 s and above, nothing was.
 const QM_SETTLE = 0.45 * QM_RATE;
+// A word not yet settled is shown as being said only once this much of it
+// has been heard, and taken as heard to its end once the audio has run this
+// far past it. Neither is a timing of its letters: the model gives a word
+// where it is, not where each of its letters is.
+const QM_HEAR_MIN = 0.2 * QM_RATE;
+const QM_HEAR_DONE = 0.12 * QM_RATE;
 // A phrase that has ended was heard to its end, and is taken whole.
 function qmHeardSoFar(r, n, ended) {
   if (ended || !r.words) return r.text || "";
@@ -5371,6 +5379,10 @@ class QuranModelRecognition {
     // does, so the watchdogs that catch a silent engine leave it alone.
     this.selfSustaining = true;
     this.onresult = this.onaudiostart = this.onaudioend = this.onerror = this.onend = null;
+    // The words at the end of the window that are not written yet (they end
+    // inside QM_SETTLE): what is being said right now. The page shows the
+    // next one faintly, as it is being said, and never as said.
+    this.onhearing = null;
     this._running = false;
     // What is being recited - text, or a function returning it - set by the
     // page that listens, so the model's reading can be checked against it.
@@ -5534,6 +5546,15 @@ class QuranModelRecognition {
       .then((r) => {
         if (!this._running) return;
         this._send(qmHeardSoFar(r, n, ended), r.confidence, false);
+        if (this.onhearing) {
+          // Only what the model itself wrote (a word the guide put in from
+          // the ayah has no confidence of its own - it may not have been
+          // said), and only once some of it has actually been heard.
+          const pending = ended || !r.words ? [] : r.words
+            .filter((w) => w.end > n - QM_SETTLE && w.conf != null && n - w.start >= QM_HEAR_MIN)
+            .map((w) => ({ text: w.text, done: n - w.end >= QM_HEAR_DONE }));
+          try { this.onhearing(pending); } catch (e) { /* its own */ }
+        }
         // A breath heard to its end, its words placed: what listens for how
         // they were said can take them now (the page's lahn check).
         if (phrase && this.onphrase) { try { this.onphrase(phrase); } catch (e) { /* its own */ } }
@@ -5662,6 +5683,7 @@ let voiceModalSessionConfidence = [];
 function dropVoiceModalRecognition() {
   clearInterval(voiceModalWatchdog);
   voiceModalWatchdog = null;
+  if (voiceLive && voiceLive.hearing) setVoiceHearing(0);
   const recognition = voiceModalRecognition;
   voiceModalRecognition = null;
   if (!recognition) return;
@@ -5736,6 +5758,10 @@ function openVoiceModalRecognition() {
     setVoiceMicState("resuming");
   });
 
+  recognition.onhearing = mine((pending) => {
+    const next = voiceLive && voiceLive.flat[voiceLive.pointer];
+    setVoiceHearing(next ? hearingFromPending(next.w, pending) : 0);
+  });
   recognition.onresult = mine((e) => {
     let interim = "";
     for (let i = 0; i < e.results.length; i++) {
@@ -5922,8 +5948,24 @@ function feedVoiceLive(interim) {
   const st = newAlignState(voiceLive.flat, voiceLive.ayahStart, voiceLive.pointer, voiceLive.stumbles);
   alignLiveResult(st, voiceLive.stream, interim);
   voiceLive.pointer = st.pointer;
+  if (!(voiceModalRecognition instanceof QuranModelRecognition)) {
+    const next = voiceLive.flat[voiceLive.pointer];
+    setVoiceHearing(next ? hearingFromTail(next.w, interim) : 0, false);
+  } else if (voiceLive.hearing && voiceLive.hearing.idx !== voiceLive.pointer) setVoiceHearing(0, false);
   if (voiceModalSessionConfidence.some((c) => typeof c === "number" && c > 0 && c < VOICE_LOW_CONFIDENCE)) voiceLive.lowConfidence = true;
   paintVoiceLive();
+}
+
+// The voice window's word being said - the page's own rules (setReciteHearing).
+function setVoiceHearing(p, paint = true) {
+  const v = voiceLive;
+  if (!v) return;
+  const idx = v.pointer;
+  const prev = v.hearing;
+  v.hearing = p > 0 && v.flat[idx] && !v.stopped ? { idx, p: Math.max(prev && prev.idx === idx ? prev.p : 0, p) } : null;
+  clearTimeout(v.hearingTimer);
+  if (v.hearing) v.hearingTimer = setTimeout(() => setVoiceHearing(0), 2600);
+  if (paint) paintVoiceLive();
 }
 
 function paintVoiceLive() {
@@ -5931,13 +5973,16 @@ function paintVoiceLive() {
   if (!v) return;
   const total = v.flat.length;
   v.slots.forEach((el, k) => {
-    const state = k < v.pointer ? (v.stumbles.has(k) ? "missed" : "said") : k === v.pointer && !v.stopped ? "next" : "waiting";
+    const hearing = k === v.pointer && v.hearing && v.hearing.idx === k;
+    const state = k < v.pointer ? (v.stumbles.has(k) ? "missed" : "said") : hearing ? "hearing" : k === v.pointer && !v.stopped ? "next" : "waiting";
+    if (hearing) el.style.setProperty("--rp", String(v.hearing.p));
+    else el.style.removeProperty("--rp");
     if (el.dataset.state === state) return;
     el.dataset.state = state;
     el.className = `vl-word vl-${state}`;
-    // Written only once it has been said. A word passed over keeps its
-    // blank: the reciter never reached it, so it is not his to see yet.
-    el.textContent = state === "said" ? v.flat[k].w : "";
+    // Written only once it has begun to be said. A word passed over keeps
+    // its blank: the reciter never reached it, so it is not his to see yet.
+    el.textContent = state === "said" || state === "hearing" ? v.flat[k].w : "";
   });
   const said = v.pointer - v.stumbles.size;
   const count = document.getElementById("voice-live-count");
@@ -8913,6 +8958,7 @@ function buildReciteAyahRun(a, ai) {
     // The blank keeps the word's own width without showing it: the letters
     // are there, invisible, and a rule is drawn under them.
     slot.innerHTML = `<span class="recite-word">${w}</span>`;
+    slot.firstElementChild.textContent = w;
     const flatIdx = reciteIndexOfFlat(ai, wi);
     reciteSlotEls[flatIdx] = slot;
     // Behind the pointer, the engine is not the judge: a word it failed to
@@ -9354,6 +9400,71 @@ function updateRecitePosition() {
     : `${k} / ${recitePlan.length}`;
 }
 
+// ── الكتابة الحيّة ─────────────────────────────────────────────────────
+//
+// The word being said appears as it is said: faint at first, its letters
+// coming clear from its start as more of it is heard, then whole - and green
+// once it has been listened to and found right. What drives it is only what
+// the engine actually reports:
+//
+//   the browser's engine   the last, unfinished word of an interim result -
+//                          «ٱلرَّحْ» of ﴿ٱلرَّحْمَٰنِ﴾: how much of the word that
+//                          is, by its letters
+//   the Quran model        the words at the end of its window not yet settled
+//                          (onhearing): heard, and whether heard to their end
+//
+// Neither engine times single letters, so none is invented: the share of
+// the word shown is the share of its letters the engine has written, and the
+// rest of the reveal is drawn as one smooth stroke - a picture of writing,
+// not a claim about which letter was heard when. The text itself is never
+// cut up: the reveal is a mask over the whole word, so letters and their
+// marks stay joined, and what is copied is the ayah as it is.
+const HEAR_MIN_LETTERS = 2;
+function hearingShare(expected, heard) {
+  const e = normalizeArabic(expected).replace(/\s+/g, "");
+  const h = normalizeArabic(heard || "").replace(/\s+/g, "");
+  if (!e || !h || h.length < Math.min(HEAR_MIN_LETTERS, e.length)) return 0;
+  if (e === h) return 1;
+  return e.startsWith(h) ? h.length / e.length : 0;
+}
+// From an engine's report to how much of the word is drawn clear. Never the
+// whole of it: a word is whole only when it is written as said.
+function hearingShown(share, done) {
+  if (!share) return 0;
+  return share >= 1 ? (done ? 0.86 : 0.72) : 0.12 + 0.7 * share;
+}
+// The browser's engine: the interim's last word, against the word expected.
+function hearingFromTail(expected, interim) {
+  const toks = (interim || "").trim().split(/\s+/).filter(Boolean);
+  return toks.length ? hearingShown(hearingShare(expected, toks[toks.length - 1]), false) : 0;
+}
+// The model: the first of its unsettled words that is the word expected.
+// Looked for among the first two only - one may be the word just written.
+function hearingFromPending(expected, pending) {
+  for (const p of (pending || []).slice(0, 2)) {
+    const share = hearingShare(expected, p.text);
+    if (share) return hearingShown(share, p.done);
+  }
+  return 0;
+}
+
+let reciteHearing = null;        // { idx, p }: the word being said, and how much is drawn
+let reciteHearingTimer = null;
+function setReciteHearing(p) {
+  const idx = recitePointer;
+  const prev = reciteHearing;
+  const on = p > 0 && reciteFlat[idx] && !reciteStumbles.has(idx);
+  // Drawn only forward: a later window that heard less of it does not take
+  // back what was already shown.
+  reciteHearing = on ? { idx, p: Math.max(prev && prev.idx === idx ? prev.p : 0, p) } : null;
+  if (prev && (!reciteHearing || prev.idx !== idx)) paintSlot(prev.idx);
+  if (reciteHearing) paintSlot(idx);
+  clearTimeout(reciteHearingTimer);
+  // Nothing more heard of it for a while (the reciter stopped mid-word):
+  // it goes back to its blank rather than standing half-written.
+  if (reciteHearing) reciteHearingTimer = setTimeout(() => setReciteHearing(0), 2600);
+}
+
 function setReciteStatus(text) {
   const el = document.getElementById("recite-status");
   if (el) el.textContent = text;
@@ -9378,7 +9489,8 @@ let recitePainted = -1;
 
 function slotState(idx) {
   if (idx < recitePointer) return reciteStumbles.has(idx) ? "missed" : "said";
-  return idx === recitePointer ? "next" : "waiting";
+  if (idx === recitePointer) return reciteHearing && reciteHearing.idx === idx ? "hearing" : "next";
+  return "waiting";
 }
 
 function paintSlot(idx, delay = 0) {
@@ -9396,16 +9508,41 @@ function paintSlot(idx, delay = 0) {
   const vowel = said && reciteHarakatAt.has(idx);
   const maybe = said && !vowel && reciteMaybeAt.has(idx);
   const okay = said && !vowel && !maybe && reciteVerified.has(idx);
+  const w = el.firstElementChild;
+  // Being said: how much of it is drawn clear. Set on the word itself, and
+  // eased there, so a reveal fed a few times a second runs as one stroke.
+  if (w) {
+    if (st === "hearing") w.style.setProperty("--rp", String(reciteHearing.p));
+    else w.style.removeProperty("--rp");
+  }
   const key = `${st}${peek ? "~peek" : ""}${vowel ? "~harakat" : ""}${maybe ? "~maybe" : ""}${okay ? "~ok" : ""}`;
   if (el.dataset.state === key) return;
   // Several words written at once - a breath heard whole - are written one
   // after another, a moment apart, as they were said.
   if (st === "said" && !/^said/.test(el.dataset.state || "")) {
-    const w = el.firstElementChild;
-    if (w) w.style.animationDelay = delay ? `${delay}ms` : "";
+    if (w) w.style.transitionDelay = delay ? `${delay}ms` : "";
   }
+  // A wrong letter or vowel is shown on the letter itself, with its marks.
+  // The word's text is not changed - only which part of it is coloured.
+  if (w) {
+    const flags = (vowel || maybe) ? reciteHarakat.filter((h) => h.idx === idx && (vowel ? h.sure : !h.sure)) : [];
+    const word = reciteFlat[idx].w;
+    const html = flags.length ? lahnWordHTML(word, flags[0]) : "";
+    if ((w.dataset.marked || "") !== html) {
+      if (html) w.innerHTML = html; else w.textContent = word;
+      w.dataset.marked = html;
+    }
+  }
+  const fresh = st === "said" && !/^said/.test(el.dataset.state || "");
   el.dataset.state = key;
   el.className = `recite-slot recite-${st}${peek ? " recite-peek" : ""}${vowel ? " recite-harakat" : ""}${maybe ? " recite-maybe" : ""}${okay ? " recite-ok" : ""}`;
+  // Just written: the reveal runs to its end (from wherever the word being
+  // said had got to), and then the mask is let go of.
+  if (fresh) {
+    el.classList.add("recite-fresh");
+    clearTimeout(el._freshTimer);
+    el._freshTimer = setTimeout(() => el.classList.remove("recite-fresh"), 700 + delay);
+  }
 }
 
 // Uncovers one word. What may be uncovered is bounded by the ayah the reciter
@@ -9920,6 +10057,12 @@ function feedReciteSession(interimText) {
   // place being painted: it is drawn again here, or it stays a red blank on a
   // page whose summary says nothing was missed.
   if (st.cleared) st.cleared.forEach((k) => paintSlot(k));
+  // The word being said, from the browser's engine: its unfinished last word.
+  // (The model's come by onhearing - its interim holds only settled words.)
+  if (!(reciteRecognition instanceof QuranModelRecognition)) {
+    const next = reciteFlat[recitePointer];
+    setReciteHearing(next ? hearingFromTail(next.w, interimText) : 0);
+  } else if (reciteHearing && reciteHearing.idx !== recitePointer) setReciteHearing(0);
   judgeRecitation(st);
   paintRecitePage();
   // A few words written since the last listening, and none under way: listen
@@ -10125,6 +10268,11 @@ function openReciteRecognition() {
   // A breath heard to its end: its words are listened to for their letters
   // and vowels.
   recognition.onphrase = mine((p) => checkReciteBreath(p.to));
+  // The model's words not yet settled: the next one is drawn as it is said.
+  recognition.onhearing = mine((pending) => {
+    const next = reciteFlat[recitePointer];
+    setReciteHearing(next ? hearingFromPending(next.w, pending) : 0);
+  });
   recognition.onaudiostart = mine(() => {
     reciteWaking = false;
     reciteReopens = 0;
@@ -10204,6 +10352,7 @@ function checkReciteRecognition() {
 function dropReciteRecognition() {
   const recognition = reciteRecognition;
   reciteRecognition = null;
+  if (reciteHearing) setReciteHearing(0);
   if (!recognition) return;
   recognition.onresult = recognition.onaudiostart = recognition.onaudioend = null;
   recognition.onerror = recognition.onend = null;

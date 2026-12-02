@@ -11,6 +11,9 @@
 //   first words («ومن شر») taken for the next ayah's and written early.
 // And how long after a word ends it is written, so a change that slows the
 // page down shows.
+// The word being said is shown faintly before it is written (الكتابة الحيّة):
+// that too must never come before the reciter has begun the word, and how
+// much sooner than its writing it comes is reported.
 //   node tests/model-sync.test.js            (PORT=9192 for the build before)
 // Needs network (Hugging Face, jsDelivr, everyayah.com) and ffmpeg.
 const { chromium, ok, boot, reciterWav, SURAH } = require("./lib.js");
@@ -84,14 +87,17 @@ async function run(reciter, spans, mode, GAP = 0.8) {
       navigator.mediaDevices.getUserMedia = async (c) => { const st = await gum(c); t0 = performance.now(); return st; };
       document.getElementById("btn-recite-mic").click();
       const written = new Array(reciteFlat.length).fill(null);
+      const shown = new Array(reciteFlat.length).fill(null);
       const end = performance.now() + (total + 20) * 1000;
       while (performance.now() < end && recitePointer < reciteFlat.length) {
         await wait(40);
         if (t0 == null) continue;
         const now = (performance.now() - t0) / 1000;
         for (let k = 0; k < recitePointer; k++) if (written[k] == null) written[k] = now;
+        const h = reciteSlotEls[recitePointer];
+        if (h && shown[recitePointer] == null && h.classList.contains("recite-hearing")) shown[recitePointer] = now;
       }
-      return { truth, flat: reciteFlat.map((f, k) => ({ w: f.w, ai: f.ai, at: written[k], stumble: reciteStumbles.has(k) })) };
+      return { truth, flat: reciteFlat.map((f, k) => ({ w: f.w, ai: f.ai, at: written[k], shown: shown[k], stumble: reciteStumbles.has(k) })) };
     }, { refs, starts, total: t, reciter, tempo });
     // The page's words against the truth's, ayah by ayah (a first ayah's
     // basmala is on the page and not in everyayah's audio).
@@ -102,9 +108,11 @@ async function run(reciter, spans, mode, GAP = 0.8) {
       page.forEach((x, q) => { if (q >= off && tw[q - off]) rows.push({ ...x, ...tw[q - off] }); });
     }
     const early = rows.filter((x) => x.at != null && x.at < x.s - 0.15);
+    const earlyShown = rows.filter((x) => x.shown != null && x.shown < x.s - 0.15);
+    const lead = rows.filter((x) => x.shown != null && x.at != null).map((x) => x.at - x.shown).sort((a, b) => a - b);
     const stumbles = rows.filter((x) => x.stumble);
     const lag = rows.filter((x) => x.at != null).map((x) => x.at - x.e).filter((d) => d >= 0).sort((a, b) => a - b);
-    return { words: rows.length, early, stumbles, unwritten: rows.filter((x) => x.at == null).length,
+    return { words: rows.length, early, earlyShown, live: lead.length, lead: lead[lead.length >> 1] || 0, stumbles, unwritten: rows.filter((x) => x.at == null).length,
       lag: lag[lag.length >> 1] || 0, lag90: lag[Math.floor(lag.length * 0.9)] || 0, errs };
   } finally { await browser.close(); }
 }
@@ -119,11 +127,11 @@ async function run(reciter, spans, mode, GAP = 0.8) {
     if (r.error) { bad++; console.log(`✗ ${name} — توقّف: ${r.error}`); continue; }
     // A word the model itself misheard can still be passed over, now and
     // then; a word written ahead of the reciter, never.
-    const pass = !r.early.length && r.stumbles.length <= 1 && !r.unwritten && !r.errs.length;
+    const pass = !r.early.length && !r.earlyShown.length && r.stumbles.length <= 1 && !r.unwritten && !r.errs.length;
     if (!pass) bad++;
     words += r.words; early += r.early.length; stumbles += r.stumbles.length;
-    console.log(`${ok(pass)} ${name} — ${r.words} كلمة · كُتبت قبل أن تُقال ${r.early.length} · مُعلَّمة وقد قيلت ${r.stumbles.length} · لم تُكتب ${r.unwritten} · تُكتب بعد نهايتها بـ ${r.lag.toFixed(2)} ث (p90 ${r.lag90.toFixed(2)})` +
-      [...r.early.map((x) => ` · مبكّرة «${x.w}»`), ...r.stumbles.map((x) => ` · مُعلَّمة «${x.w}»`)].join("") + (r.errs.length ? " · " + r.errs : ""));
+    console.log(`${ok(pass)} ${name} — ${r.words} كلمة · كُتبت قبل أن تُقال ${r.early.length} · ظهرت خافتةً قبل أن تُقال ${r.earlyShown.length} · مُعلَّمة وقد قيلت ${r.stumbles.length} · لم تُكتب ${r.unwritten} · تُكتب بعد نهايتها بـ ${r.lag.toFixed(2)} ث (p90 ${r.lag90.toFixed(2)}) · ظهرت وهي تُقال ${r.live} كلمة، أسبقَ من كتابتها بـ ${r.lead.toFixed(2)} ث` +
+      [...r.early.map((x) => ` · مبكّرة «${x.w}»`), ...r.earlyShown.map((x) => ` · ظهرت مبكّرة «${x.w}»`), ...r.stumbles.map((x) => ` · مُعلَّمة «${x.w}»`)].join("") + (r.errs.length ? " · " + r.errs : ""));
   }
   console.log(`\nالمجموع: ${words} كلمة · قبل أن تُقال ${early} · مُعلَّمة وقد قيلت ${stumbles} · فشل ${bad}`);
   process.exitCode = bad ? 1 : 0;
