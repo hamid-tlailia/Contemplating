@@ -7071,7 +7071,7 @@ body:has(#mushaf-reader-overlay:not(.modal-closed)) .theme-fab { left: 64px; }
   padding-top: 26px;
   border-radius: 50% 50% 28px 28px / 40px 40px 28px 28px;
   border-top-color: transparent;
-  box-shadow: 0 -6px 24px rgba(30, 42, 35, 0.10), 0 10px 30px rgba(30,42,35,0.10);
+  box-shadow: 0 10px 30px rgba(30,42,35,0.10);
 }
 
 /* ---------------- the welcome ---------------- */
@@ -7102,7 +7102,7 @@ body:has(#mushaf-reader-overlay:not(.modal-closed)) .theme-fab { left: 64px; }
   padding: 34px 24px calc(26px + env(safe-area-inset-bottom, 0px));
   background: var(--surface);
   border-radius: 50% 50% 0 0 / 46px 46px 0 0;
-  box-shadow: 0 -10px 30px rgba(14, 30, 24, 0.16);
+  box-shadow: none;
   text-align: center;
 }
 .welcome-card h2 { margin: 0 0 6px; font-family: var(--head-font); font-size: 30px; font-weight: 800; color: var(--text); }
