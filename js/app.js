@@ -5842,6 +5842,10 @@ function verifyVoiceModal() {
   if (diff.extras) notes.push(`${diff.extras} كلمة ليست من الآية`);
   const noteHTML = notes.length ? `<p class="vr-note">${notes.join(" · ")}</p>` : "";
   scoreArea.innerHTML = `<p class="vr-text">${html}</p><p class="vr-score">دقة التسميع: ${accuracy}%</p>${noteHTML}`;
+  if (voiceModalSamples && voiceModalRef) {
+    const btn = saveRecordingButton(voiceModalSamples, `tadabbur-${voiceModalRef.surah}_${voiceModalRef.ayah}`);
+    if (btn) scoreArea.appendChild(btn);
+  }
   scoreArea.classList.remove("hidden");
   // Every word right: what the harakat check heard, beside the result.
   // How the words were said, whatever the words: a word the recognizer wrote
@@ -8471,6 +8475,7 @@ function closeReciteSession() {
   reciteChecked = 0;
   reciteCheckFrom = null;
   reciteConditionSaid = false;
+  reciteLastRecording = null;
   clearReciteAlert();
   hideReciteFix();
 }
@@ -8631,6 +8636,7 @@ function startRecitePage(opts) {
   reciteChecked = 0;
   reciteCheckFrom = null;
   reciteConditionSaid = false;
+  reciteLastRecording = null;
   clearReciteAlert();
   hideReciteFix();
   reciteStream = newAlignStream({ textWords: textWordSet(reciteFlat.map((f) => f.w)) });
@@ -10256,9 +10262,44 @@ function renderReciteHarakatSummary() {
   el.querySelectorAll(".lahn-play").forEach((btn) => btn.addEventListener("click", () => playLahnClip(list[+btn.dataset.i].clip)));
 }
 
+// The recording, kept for the person to save and send (to check what the
+// page heard against what was said). Only on the device, and only if asked.
+let reciteLastRecording = null;
+function wavBlob(samples, rate = QM_RATE) {
+  const n = samples.length, buf = new ArrayBuffer(44 + 2 * n), v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + 2 * n, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, 2 * n, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, samples[i])) * 32767, true);
+  return new Blob([buf], { type: "audio/wav" });
+}
+function saveRecording(samples, name) {
+  if (!samples || !samples.length) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(wavBlob(samples));
+  a.download = `${name}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.wav`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+// A button that saves it, under a result.
+function saveRecordingButton(samples, name) {
+  if (!samples || samples.length < QM_RATE) return null;
+  const btn = document.createElement("button");
+  btn.className = "btn save-recording";
+  btn.textContent = "⬇ احفظ تسجيلي (للمراجعة)";
+  btn.addEventListener("click", () => saveRecording(samples, name));
+  return btn;
+}
+
 function finishRecitePage() {
   // The last breath, if no pause ended it yet.
   if (reciteListening) checkReciteBreath();
+  const rec = reciteRecognition;
+  if (rec && typeof rec._since === "function" && recitePlan.length) {
+    const first = recitePlan[0], last = recitePlan[recitePlan.length - 1];
+    reciteLastRecording = { samples: rec._since(0), name: `tadabbur-${first.surah}_${first.ayah}-${last.ayah}` };
+  }
   stopReciteListening();
   // A page seen through to the end has no place left to keep. Next time this
   // surah is opened it is blank from its first ayah, which is the whole
@@ -10321,6 +10362,10 @@ function finishRecitePage() {
   list.forEach((a) => row(a, false));
   peeks.filter((a) => !missedAyahs.has(a.key)).forEach((a) => row(a, true));
   renderReciteHarakatSummary();
+  if (reciteLastRecording) {
+    const btn = saveRecordingButton(reciteLastRecording.samples, reciteLastRecording.name);
+    if (btn) box.querySelector(".recite-summary-actions").appendChild(btn);
+  }
   box.querySelector("#btn-recite-again").addEventListener("click", () => startRecitePage());
   const reviewBtn = box.querySelector("#btn-recite-review");
   if (reviewBtn) {

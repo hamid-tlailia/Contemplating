@@ -4859,3 +4859,6 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   margin: 2px 0 0;
 }
 
+
+/* Save the recording, to send it for checking: a quiet button, not an action. */
+.save-recording { font-size: 0.8rem; opacity: .8; margin-top: 8px; }

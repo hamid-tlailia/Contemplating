@@ -116,14 +116,15 @@ cases["«سمِّع على الصفحة»: الحركات تُفحص آيةً آ
       const marked = [...document.querySelectorAll(".recite-slot.recite-harakat")].map((el) => reciteFlat[reciteSlotEls.indexOf(el)].w);
       return { done: !document.getElementById("recite-summary").classList.contains("hidden"), stumbles: reciteStumbles.size, checked: reciteChecked === reciteFlat.length ? 7 : reciteChecked, marked, live: [...live],
         verified: reciteVerified.size, total: reciteFlat.length, delays,
+        save: (() => { const b = document.querySelector("#recite-summary .save-recording"); return b ? reciteLastRecording.samples.length / 16000 : 0; })(),
         want: [quranWords(state.ayahs["1:2"].text)[0], quranWords(state.ayahs["1:6"].text)[1]],
         summary: (document.querySelector(".recite-harakat-list") || {}).textContent || "" };
     });
     const liveText = r.live.join(" | ");
     // Checked breath by breath, every word; the words said right verified (green).
-    return { pass: r.done && !r.stumbles && r.checked === 7 && r.verified >= r.total - 8 && JSON.stringify(r.marked) === JSON.stringify(r.want) && /مفتوحةً/.test(r.summary) &&
+    return { pass: r.done && r.save > 20 && !r.stumbles && r.checked === 7 && r.verified >= r.total - 8 && JSON.stringify(r.marked) === JSON.stringify(r.want) && /مفتوحةً/.test(r.summary) &&
         /الصاد «ص» مكان الزاي «ز»/.test(r.summary) && /ٱلْحَمْدُ/.test(liveText) && /الصاد/.test(liveText) && !errs.length,
-      info: `انتهت ${r.done} · تعثّر ${r.stumbles} · فُحص ${r.checked === 7 ? "كلّ الكلمات" : r.checked} · تحقّقت ${r.verified}/${r.total} · التنبيه بعد نهاية الكلمة بـ ${JSON.stringify(r.delays)} ث · مُعلَّم ${JSON.stringify(r.marked)} · «${r.summary.replace(/\s+/g, " ").slice(0, 160)}» · في حينه: «${liveText.slice(0, 160)}»${errs.length ? " · " + errs : ""}` };
+      info: `انتهت ${r.done} · تعثّر ${r.stumbles} · فُحص ${r.checked === 7 ? "كلّ الكلمات" : r.checked} · تحقّقت ${r.verified}/${r.total} · تسجيلٌ يُحفظ ${r.save.toFixed(0)} ث · التنبيه بعد نهاية الكلمة بـ ${JSON.stringify(r.delays)} ث · مُعلَّم ${JSON.stringify(r.marked)} · «${r.summary.replace(/\s+/g, " ").slice(0, 160)}» · في حينه: «${liveText.slice(0, 160)}»${errs.length ? " · " + errs : ""}` };
   } finally { await browser.close(); }
 };
 
