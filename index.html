@@ -8,7 +8,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <title>تدبر - تطبيق حفظ القرآن الكريم بذكاء</title>
 <meta name="description" content="احفظ القرآن الكريم بالتكرار المتباعد، الاختيار من متعدد، الكتابة، والاختبار الصوتي.">
-<meta name="theme-color" content="#1f6f5c">
+<meta name="theme-color" content="#0e4d36">
 <!-- Root-relative, every one of them: a route like /learn/settings would
      otherwise have the browser look for /learn/css/style.css. -->
 <link rel="manifest" href="/manifest.json">
@@ -24,7 +24,7 @@
      subsets every screen draws with are fetched ahead of the stylesheet. -->
 <link rel="preload" href="fonts/tajawal-400-arabic.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/tajawal-700-arabic.woff2" as="font" type="font/woff2" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Scheherazade+New:wght@400;700&family=Lateef:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Reem+Kufi:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Scheherazade+New:wght@400;700&family=Lateef:wght@400;700&family=Aref+Ruqaa:wght@400;700&family=Reem+Kufi:wght@400;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Noto+Kufi+Arabic:wght@600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/style.css">
 <script>
 // Which tab is open is decided HERE, before anything is painted. The app's
@@ -36,7 +36,7 @@
 // is data-route, not data-tab: the app binds a tab switch to every
 // [data-tab] element, and <html> would then be one of them.
 (function () {
-  var TABS = ["dashboard", "learn", "browse", "review"];
+  var TABS = ["dashboard", "learn", "browse", "review", "account"];
   var tab = "dashboard", overlays = [];
   location.pathname.split("/").forEach(function (seg) {
     if (TABS.indexOf(seg) > -1) tab = seg;
@@ -114,32 +114,46 @@
 <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
 <header class="app-header">
+  <!-- The right of the bar: back to لوحتي from any other page, and on
+       لوحتي itself the way into حسابي. The title between is the page's own,
+       drawn from the route by the stylesheet so it is right in the first
+       frame. -->
+  <div class="hdr-right">
+    <button class="hdr-btn hdr-back" data-tab="dashboard" aria-label="رجوع إلى لوحتي"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <button class="hdr-btn hdr-account" data-tab="account" aria-label="حسابي"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></button>
+  </div>
   <div class="brand">
     <span class="brand-icon">✨</span>
     <h1>تَدَبُّر</h1>
   </div>
+  <div class="hdr-title" aria-hidden="true"></div>
   <nav class="tabs" role="tablist">
     <button class="tab-btn" data-tab="dashboard">
-      <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11.5 12 4l9 7.5"/><path d="M5 10v9a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1v-9"/></svg></span>
+      <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10.5L12 4l8 6.5V20h-5v-6H9v6H4z"/></svg></span>
       <span class="tab-label">لوحتي</span>
     </button>
     <button class="tab-btn" data-tab="learn">
-      <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="M6 10.5V16c0 1.6 2.7 3 6 3s6-1.4 6-3v-5.5"/><path d="M22 8v6"/></svg></span>
+      <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/></svg></span>
       <span class="tab-label">ابدأ الحفظ</span>
     </button>
     <button class="tab-btn" data-tab="browse">
-      <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v18H6.5A2.5 2.5 0 0 1 4 18.5v-13Z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v18h5.5a2.5 2.5 0 0 0 2.5-2.5v-13Z"/></svg></span>
-      <span class="tab-label">تصفح وإضافة</span>
+      <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M12 3v18"/></svg></span>
+      <span class="tab-label">تصفّح</span>
     </button>
     <button class="tab-btn" data-tab="review">
-      <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2 21 6l-4 4"/><path d="M3 12v-1a4 4 0 0 1 4-4h14"/><path d="M7 22 3 18l4-4"/><path d="M21 12v1a4 4 0 0 1-4 4H3"/></svg><span class="tab-badge hidden" id="review-tab-badge">0</span></span>
+      <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></svg><span class="tab-badge hidden" id="review-tab-badge">0</span></span>
       <span class="tab-label">المراجعة</span>
+    </button>
+    <button class="tab-btn" data-tab="account">
+      <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></span>
+      <span class="tab-label">حسابي</span>
     </button>
   </nav>
   <div class="header-left">
     <span id="header-points-badge" class="header-points-badge" title="نقاطك"><span class="coin-icon" id="header-coin-icon"></span><span id="header-points-value">0</span></span>
+    <button id="btn-theme-cycle" class="icon-only-btn theme-cycle-btn" title="بدّل المظهر" aria-label="بدّل المظهر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.8-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2Z"/><circle cx="7.5" cy="11.5" r="1.2" fill="currentColor"/><circle cx="10" cy="7.5" r="1.2" fill="currentColor"/><circle cx="14.5" cy="7.5" r="1.2" fill="currentColor"/></svg></button>
     <button id="btn-settings" class="icon-only-btn" title="الإعدادات" aria-label="الإعدادات">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
     </button>
   </div>
 </header>
@@ -153,198 +167,163 @@
 
 <!-- Same gear, pinned in place once the header scrolls away (and while the
      fullscreen reader is open) - see updateSettingsFab in app.js -->
+<button id="btn-theme-floating" class="icon-only-btn settings-fab theme-fab" title="بدّل المظهر" aria-label="بدّل المظهر"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.8-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2Z"/><circle cx="7.5" cy="11.5" r="1.2" fill="currentColor"/><circle cx="10" cy="7.5" r="1.2" fill="currentColor"/><circle cx="14.5" cy="7.5" r="1.2" fill="currentColor"/></svg></button>
 <button id="btn-settings-floating" class="icon-only-btn settings-fab" title="الإعدادات" aria-label="الإعدادات">
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
 </button>
 
 <!-- SETTINGS PANEL -->
 <div id="settings-overlay" class="settings-overlay modal-closed">
   <div class="settings-panel">
     <div class="settings-header">
-      <h2>⚙️ الإعدادات</h2>
+      <h2>الإعدادات</h2>
       <button id="btn-settings-close" class="icon-only-btn" aria-label="إغلاق">✕</button>
     </div>
-    <div class="points-display-row">
+
+    <div class="set-points">
       <span class="points-display-label" id="points-display-label">نقاطك</span>
-      <span class="points-display-value">
-        <span class="coin-icon" id="settings-coin-icon"></span>
-        <strong id="points-display">0</strong>
-      </span>
+      <span class="points-display-value"><span class="coin-icon" id="settings-coin-icon"></span><strong id="points-display">0</strong></span>
     </div>
     <p class="muted points-note hidden" id="points-note"></p>
-    <p class="settings-section-note"><span class="coin-icon coin-sm"></span> زينة مصحفك — اختيارية بالكامل، ولا تفتح شيئًا في الحفظ أو المراجعة.</p>
 
-    <!-- Every group is a closed accordion: the sheet opens as a short list of
-         headings, each already saying what is chosen inside it, and only the
-         one being changed unfolds (name= makes them mutually exclusive where
-         the browser supports it). -->
-    <details class="settings-group" name="settings-accordion">
-      <summary class="settings-group-summary">
-        <span class="settings-group-title">🎧 القارئ</span>
-        <span class="settings-group-value" id="group-reciter-value"></span>
-      </summary>
-      <div class="settings-group-body">
-        <div class="settings-field">
-          <div id="reciter-grid" class="swatch-grid"></div>
-        </div>
-      </div>
-    </details>
-
-    <details class="settings-group" name="settings-accordion">
-      <summary class="settings-group-summary">
-        <span class="settings-group-title">🎨 المظهر</span>
-        <span class="settings-group-value" id="group-theme-value"></span>
-      </summary>
-      <div class="settings-group-body">
-        <div class="settings-field">
-          <div id="theme-grid" class="swatch-grid"></div>
-        </div>
-        <label class="settings-field">
-          الوضع الفاتح والداكن
-          <select id="color-scheme-select">
-            <option value="system">حسب إعداد الهاتف</option>
-            <option value="light">فاتح دائمًا</option>
-            <option value="dark">داكن دائمًا</option>
-          </select>
-          <p class="muted">يخصّ مظهر «أخضر هادئ» فقط؛ بقية المظاهر ألوانها ثابتة كما اخترتها.</p>
-        </label>
-      </div>
-    </details>
-
-    <details class="settings-group" name="settings-accordion">
-      <summary class="settings-group-summary">
-        <span class="settings-group-title">✒️ خط الآيات</span>
-        <span class="settings-group-value" id="group-font-value"></span>
-      </summary>
-      <div class="settings-group-body">
-        <div class="settings-field">
-          <div id="font-grid" class="swatch-grid"></div>
-        </div>
-        <label class="settings-field">
-          حجم نص الآيات
-          <select id="font-size-select">
-            <option value="small">صغير</option>
-            <option value="medium">متوسط</option>
-            <option value="large">كبير</option>
-            <option value="xlarge">كبير جدًا</option>
-          </select>
-        </label>
-        <label class="settings-field">
-          شكل الأرقام
-          <select id="numerals-select">
-            <option value="western">123 — أرقام عادية</option>
-            <option value="arabic">١٢٣ — أرقام عربية مشرقية</option>
-          </select>
-          <p class="muted">يشمل كل رقم في التطبيق: أرقام الآيات، والإحصاءات، والتواريخ، وعدّاد الجولات.</p>
-        </label>
-      </div>
-    </details>
-
-    <details class="settings-group" name="settings-accordion">
-      <summary class="settings-group-summary">
-        <span class="settings-group-title">🖼️ خلفية التطبيق</span>
-        <span class="settings-group-value" id="group-background-value"></span>
-      </summary>
-      <div class="settings-group-body">
-        <div class="settings-field">
-          <div id="background-grid" class="swatch-grid"></div>
-        </div>
-      </div>
-    </details>
-
-    <details class="settings-group" name="settings-accordion">
-      <summary class="settings-group-summary">
-        <span class="settings-group-title">👤 لمن الحفظ؟</span>
-        <span class="settings-group-value" id="group-age-value"></span>
-      </summary>
-      <div class="settings-group-body">
-        <div class="settings-field">
-          <div class="age-mode-grid" id="settings-age-grid"></div>
-          <p class="muted" id="age-mode-note"></p>
-        </div>
-      </div>
-    </details>
-
-    <details class="settings-group" name="settings-accordion">
-      <summary class="settings-group-summary">
-        <span class="settings-group-title">🧠 الحفظ والمراجعة</span>
-        <span class="settings-group-value" id="group-drill-value"></span>
-      </summary>
-      <div class="settings-group-body">
-        <label class="settings-field settings-toggle">
-          <span>
-            تنويع طريقة الاختبار تلقائيًا
-            <small class="muted">تعرُّف ← تذكُّر ← كتابة عبر جولات الآية الثلاث، بدل تكرار الطريقة نفسها.</small>
-          </span>
-          <input type="checkbox" id="auto-vary-modes" checked>
-        </label>
-        <label class="settings-field">
-          سقف المراجعة اليومي
-          <select id="review-cap-select">
-            <option value="10">10 آيات في اليوم</option>
-            <option value="20">20 آية في اليوم</option>
-            <option value="30">30 آية في اليوم</option>
-            <option value="50">50 آية في اليوم</option>
-            <option value="0">بلا سقف</option>
-          </select>
-          <p class="muted">ما يزيد عن السقف لا يُلغى، بل يُؤجَّل ليأتيك في الأيام التالية حتى لا تتكدّس المراجعات دفعة واحدة.</p>
-        </label>
-        <!-- Which engine hears a recitation: the Quran model wherever it can
-             run, unless the browser's was chosen; shown only where the
-             model can run (elsewhere the browser's is the only one). -->
-        <label class="settings-field hidden" id="voice-engine-field">
-          محرّك التسميع
-          <select id="voice-engine-select">
-            <option value="model">نموذج التلاوة (الافتراضي)</option>
-            <option value="browser">محرّك المتصفّح</option>
-          </select>
-          <p class="muted" id="voice-engine-note"></p>
-        </label>
-        <!-- The harakat check: with the Quran model only, since it listens to
-             the same recording. It warns; it never changes a grade. -->
-        <label class="settings-field settings-toggle hidden" id="harakat-field">
-          <span>
-            تنبيه اللحن: الحروف والحركات — تجريبي
-            <small class="muted" id="harakat-note">يسمع نطقك نفسه، لا ما كتبه التعرّف: حرفٌ أُبدل أو حُذف، شدّةٌ تُركت، حركةٌ تغيّرت أو سقطت، مدٌّ قُصر. على الجهاز وحده، ولا يغيّر الدرجة.</small>
-          </span>
-          <input type="checkbox" id="harakat-check" checked>
-        </label>
-      </div>
-    </details>
-
-    <details class="settings-group" name="settings-accordion">
-      <summary class="settings-group-summary">
-        <span class="settings-group-title">💾 بياناتك</span>
-        <span class="settings-group-value" id="backup-group-value">نسخة احتياطية · دون إنترنت</span>
-      </summary>
-      <div class="settings-group-body">
-        <div class="settings-field">
-          نسخة احتياطية
-          <div class="backup-row">
-            <button id="btn-backup-export" class="btn"></button>
-            <button id="btn-backup-import" class="btn"></button>
+    <!-- The sheet as drawn: small gold titles, and under each a card of rows.
+         A row is either a choice made right there (the pill switches, the
+         toggles) or a drawer that opens onto its list. The pill switches
+         drive the same selects as before, so what each one does is
+         unchanged - see setupSettingSegments in app.js. -->
+    <h3 class="set-title">الاستماع</h3>
+    <div class="set-card">
+        <details class="settings-group set-row" name="settings-accordion">
+          <summary class="settings-group-summary"><span class="set-label">القارئ</span><span class="settings-group-value" id="group-reciter-value"></span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></summary>
+          <div class="settings-group-body">
+            <div id="reciter-grid" class="swatch-grid"></div>
           </div>
-          <input type="file" id="backup-file" accept="application/json,.json" class="hidden">
-          <p class="muted">حفظك كلّه يعيش في هذا المتصفّح وحده: مسح بيانات الموقع أو تغيير الهاتف يمحوه. الملف يحفظ كل شيء — الآيات وخطتها ومواعيد مراجعتها، والنقاط، والقارئ والمظهر والخط والخلفية وما فتحته منها، وعهد وردك وسجلّ أيامك.</p>
-          <p class="muted storage-status" id="storage-status"></p>
-          <button id="btn-protect-storage" class="btn hidden">🛡️ احمِ بياناتي من الحذف التلقائي</button>
-        </div>
-
-        <div class="settings-field">
-          العمل دون إنترنت
-          <button id="btn-offline-prefetch" class="btn"></button>
-          <p class="muted" id="offline-prefetch-status">حمّل سور خطتك الآن ليعمل الحفظ والمراجعة دون اتصال.</p>
-        </div>
-      </div>
-    </details>
-    <div class="settings-field">
-      اتصل بنا
-      <p class="muted">وجدتَ خللًا، أو عندك اقتراح؟ أخبِرنا.</p>
-      <a class="btn contact-link" href="https://hamid-tlailia-portfolio-exyv.vercel.app/#contact"
-         target="_blank" rel="noopener noreferrer">✉️ بلّغ عن خطأ أو اقترح</a>
+        </details>
     </div>
 
-    <div class="settings-field settings-legal">
+    <h3 class="set-title">المظهر</h3>
+    <div class="set-card">
+      <div class="set-row set-inline">
+        <span class="set-label">الوضع</span>
+        <div class="set-seg" role="group" data-for="color-scheme-select"><button type="button" data-value="system">تلقائي</button><button type="button" data-value="light">فاتح</button><button type="button" data-value="dark">داكن</button></div>
+        <select id="color-scheme-select" class="set-hidden-select" aria-label="الوضع الفاتح والداكن">
+          <option value="system">حسب إعداد الهاتف</option>
+          <option value="light">فاتح دائمًا</option>
+          <option value="dark">داكن دائمًا</option>
+        </select>
+      </div>
+        <details class="settings-group set-row" name="settings-accordion">
+          <summary class="settings-group-summary"><span class="set-label">الألوان</span><span class="settings-group-value" id="group-theme-value"></span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></summary>
+          <div class="settings-group-body">
+            <div id="theme-grid" class="swatch-grid"></div>
+            <p class="muted">الوضع الفاتح والداكن يخصّ «أخضر هادئ»؛ بقية المظاهر ألوانها ثابتة.</p>
+          </div>
+        </details>
+      <div class="set-row set-inline">
+        <span class="set-label">خط الآيات</span>
+        <div class="set-seg" role="group" data-for="font-size-select"><button type="button" data-value="small">ص</button><button type="button" data-value="medium">م</button><button type="button" data-value="large">ك</button><button type="button" data-value="xlarge">ك+</button></div>
+        <select id="font-size-select" class="set-hidden-select" aria-label="حجم نص الآيات">
+          <option value="small">صغير</option>
+          <option value="medium">متوسط</option>
+          <option value="large">كبير</option>
+          <option value="xlarge">كبير جدًا</option>
+        </select>
+      </div>
+        <details class="settings-group set-row" name="settings-accordion">
+          <summary class="settings-group-summary"><span class="set-label">نوع الخط</span><span class="settings-group-value" id="group-font-value"></span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></summary>
+          <div class="settings-group-body">
+            <div id="font-grid" class="swatch-grid"></div>
+          </div>
+        </details>
+      <div class="set-row set-inline">
+        <span class="set-label">الأرقام</span>
+        <div class="set-seg" role="group" data-for="numerals-select" data-keep-numerals><button type="button" data-value="arabic">١٢٣</button><button type="button" data-value="western">123</button></div>
+        <select id="numerals-select" class="set-hidden-select" aria-label="شكل الأرقام">
+          <option value="western">123 — أرقام عادية</option>
+          <option value="arabic">١٢٣ — أرقام عربية مشرقية</option>
+        </select>
+      </div>
+        <details class="settings-group set-row" name="settings-accordion">
+          <summary class="settings-group-summary"><span class="set-label">خلفية التطبيق</span><span class="settings-group-value" id="group-background-value"></span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></summary>
+          <div class="settings-group-body">
+            <div id="background-grid" class="swatch-grid"></div>
+          </div>
+        </details>
+    </div>
+
+    <h3 class="set-title">الحفظ والمراجعة</h3>
+    <div class="set-card">
+        <details class="settings-group set-row" name="settings-accordion">
+          <summary class="settings-group-summary"><span class="set-label">لمن الحفظ؟</span><span class="settings-group-value" id="group-age-value"></span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></summary>
+          <div class="settings-group-body">
+            <div class="age-mode-grid" id="settings-age-grid"></div>
+            <p class="muted" id="age-mode-note"></p>
+          </div>
+        </details>
+      <label class="set-row set-inline set-toggle">
+        <span class="set-label">تنويع طريقة الاختبار<small>تعرُّف ← تذكُّر ← كتابة عبر جولات الآية الثلاث</small></span>
+        <input type="checkbox" id="auto-vary-modes" checked>
+      </label>
+      <div class="set-row set-inline">
+        <span class="set-label">سقف المراجعة اليومي</span>
+        <span class="set-select">
+          <select id="review-cap-select" aria-label="سقف المراجعة اليومي">
+            <option value="10">10 آيات</option>
+            <option value="20">20 آية</option>
+            <option value="30">30 آية</option>
+            <option value="50">50 آية</option>
+            <option value="0">بلا سقف</option>
+          </select><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+        </span>
+        <span class="hidden" id="group-drill-value"></span>
+      </div>
+      <!-- Which engine hears a recitation: the Quran model wherever it can
+           run, unless the browser's was chosen; shown only where the
+           model can run (elsewhere the browser's is the only one). -->
+      <div class="set-row set-inline hidden" id="voice-engine-field">
+        <span class="set-label">نموذج التلاوة<small id="voice-engine-note"></small></span>
+        <div class="set-seg" role="group" data-for="voice-engine-select"><button type="button" data-value="model">النموذج</button><button type="button" data-value="browser">المتصفّح</button></div>
+        <select id="voice-engine-select" class="set-hidden-select" aria-label="محرّك التسميع">
+          <option value="model">نموذج التلاوة (الافتراضي)</option>
+          <option value="browser">محرّك المتصفّح</option>
+        </select>
+      </div>
+      <!-- The harakat check: with the Quran model only, since it listens to
+           the same recording. It warns; it never changes a grade. -->
+      <label class="set-row set-inline set-toggle hidden" id="harakat-field">
+        <span class="set-label">تنبيه اللحن<small id="harakat-note">الحروف والحركات · تجريبي</small></span>
+        <input type="checkbox" id="harakat-check" checked>
+      </label>
+    </div>
+
+    <h3 class="set-title">بياناتك</h3>
+    <div class="set-card">
+        <details class="settings-group set-row" name="settings-accordion">
+          <summary class="settings-group-summary"><span class="set-label">نسخة احتياطية</span><span class="settings-group-value" id="backup-group-value">دون إنترنت</span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></summary>
+          <div class="settings-group-body">
+            <div class="backup-row">
+              <button id="btn-backup-export" class="btn"></button>
+              <button id="btn-backup-import" class="btn"></button>
+            </div>
+            <input type="file" id="backup-file" accept="application/json,.json" class="hidden">
+            <p class="muted">حفظك كلّه يعيش في هذا المتصفّح وحده: مسح بيانات الموقع أو تغيير الهاتف يمحوه. الملف يحفظ كل شيء — الآيات وخطتها ومواعيد مراجعتها، والنقاط، والقارئ والمظهر والخط والخلفية وما فتحته منها، وعهد وردك وسجلّ أيامك.</p>
+            <p class="muted storage-status" id="storage-status"></p>
+          </div>
+        </details>
+        <details class="settings-group set-row" name="settings-accordion">
+          <summary class="settings-group-summary"><span class="set-label">العمل دون إنترنت</span><span class="settings-group-value" id="offline-group-value">سور خطتك</span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></summary>
+          <div class="settings-group-body">
+            <button id="btn-offline-prefetch" class="btn"></button>
+            <p class="muted" id="offline-prefetch-status">حمّل سور خطتك الآن ليعمل الحفظ والمراجعة دون اتصال.</p>
+          </div>
+        </details>
+      <button id="btn-protect-storage" class="set-row set-inline set-action hidden"><span class="set-label">احمِ بياناتي من الحذف التلقائي</span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+    </div>
+
+    <div class="set-card set-foot">
+      <a class="set-row set-inline" href="https://hamid-tlailia-portfolio-exyv.vercel.app/#contact" target="_blank" rel="noopener noreferrer"><span class="set-label">بلّغ عن خطأ أو اقترح</span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
+    </div>
+    <div class="settings-legal">
       <button id="btn-privacy" class="link-btn">سياسة الخصوصية</button>
       <button id="btn-terms" class="link-btn">شروط الاستخدام</button>
     </div>
@@ -354,7 +333,8 @@
 <!-- TASMEE': the phone is handed to a listener, who grades what they hear -->
 <div id="tasmee-overlay" class="tasmee-overlay modal-closed">
   <div class="tasmee-header">
-    <button id="btn-tasmee-close" class="icon-only-btn" aria-label="إنهاء التسميع">✕</button>
+    <button id="btn-tasmee-close" class="icon-only-btn" aria-label="إنهاء التسميع"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <span class="tasmee-title">سمِّع لمن أمامك</span>
     <span id="tasmee-position">1 / 1</span>
   </div>
   <div class="tasmee-body">
@@ -392,27 +372,126 @@
   <!-- DASHBOARD -->
   <section id="tab-dashboard" class="tab-panel">
 
+    <!-- The green that the header starts carries on down: the emblem, the
+         name, and a skyline the first card rests on. -->
+    <div class="dash-hero">
+      <svg class="dash-skyline" aria-hidden="true" viewBox="0 0 390 120" preserveAspectRatio="none">
+        <path class="far" d="M0 120 V86 H40 V60 l4 -14 4 14 V86 H70 a26 26 0 0 1 52 0 H150 V44 l5 -18 5 18 V86 H178 a38 38 0 0 1 76 0 H270 V52 l5 -16 5 16 V86 H300 a22 22 0 0 1 44 0 H390 V120 Z"/>
+        <path class="near" d="M0 120 V100 H60 a18 18 0 0 1 36 0 H210 V78 l4 -12 4 12 V100 H250 a30 30 0 0 1 60 0 H390 V120 Z"/>
+      </svg>
+      <div class="dash-emblem" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6.5c3-1.3 6-1 9 1 3-2 6-2.3 9-1V18c-3-1.3-6-1-9 1-3-2-6-2.3-9-1z"/><path d="M12 7.5V19"/></svg></div>
+      <div class="dash-brand">تدبُّر</div>
+      <div class="dash-tagline">مع القرآن… حياةٌ أرقى</div>
+    </div>
+
     <div class="panel onboarding-panel" id="onboarding-panel">
       <h2>🌱 ابدأ رحلة الحفظ</h2>
       <p class="muted">اختر لمن هذا الحفظ، ليضبط التطبيق طول الجلسة وطريقتها وحجم الخط ووتيرة المراجعة بما يناسبه — ويمكنك تغيير كل ذلك لاحقًا.</p>
       <div class="age-mode-grid" id="onboarding-age-grid"></div>
       <button class="btn primary onboarding-start" data-tab="learn">ابدأ الآن بسورة الفاتحة</button>
-      <p class="muted onboarding-alt">أو انزل قليلًا لتقرأ من المصحف دون حفظ.</p>
+      <p class="muted onboarding-alt">أو اضغط «اقرأ وردك» لتقرأ من المصحف دون حفظ.</p>
     </div>
 
-
-    <div class="challenge-card needs-data" id="challenge-card">
-      <div class="challenge-text">
-        <h2>⚡ تحدي تعاهد اليوم</h2>
-        <p class="muted" id="challenge-desc">اختبر نفسك بآيات عشوائية مما حفظت — «تعاهدوا هذا القرآن فوالذي نفسي بيده لهو أشد تفلتًا من الإبل في عقلها»</p>
+    <div class="dash-card needs-data">
+      <div class="dash-card-text">
+        <h2 class="dash-greeting">أهلًا بك</h2>
+        <p class="dash-sub" id="dash-sub"></p>
       </div>
-      <div class="challenge-actions">
-        <button id="btn-start-challenge" class="btn accent">⚡ ابدأ التحدي</button>
-        <button id="btn-quick-wird" class="btn challenge-secondary">🌙 ورد اليوم</button>
-      </div>
+      <button class="dash-recite" id="btn-dash-recite">
+        <span class="dash-recite-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>سمِّع على الصفحة</span>
+        <span class="dash-recite-chev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg></span>
+      </button>
     </div>
 
-    <div class="ornament needs-data" aria-hidden="true">۞</div>
+    <!-- Today's reading, one tap away: the reader opens where the last one
+         stopped. Where to read and how much is set in حسابي. -->
+    <section class="wird-quick" id="wird-quick" aria-label="ورد اليوم">
+      <svg class="wird-quick-star" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="0.6"><path d="M12 2l2.4 4.2L19 5l-1.2 4.6L22 12l-4.2 2.4L19 19l-4.6-1.2L12 22l-2.4-4.2L5 19l1.2-4.6L2 12l4.2-2.4L5 5l4.6 1.2z"/></svg>
+      <div class="wird-quick-top">
+        <div class="wird-quick-ring" id="wird-quick-ring">
+          <span class="wird-quick-ring-inner"><b id="wird-quick-count">0/5</b><small id="wird-quick-unit">آيات</small></span>
+        </div>
+        <div class="wird-quick-text">
+          <h2>وِردك اليوم</h2>
+          <p id="wird-quick-left"></p>
+          <p class="wird-quick-pledge" id="wird-quick-pledge"></p>
+        </div>
+      </div>
+      <div class="wird-quick-actions">
+        <button class="wird-quick-read" id="btn-quick-wird"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 6.5c3-1.3 6-1 9 1 3-2 6-2.3 9-1V18c-3-1.3-6-1-9 1-3-2-6-2.3-9-1z"/><path d="M12 7.5V19"/></svg>اقرأ وردك</button>
+        <button class="wird-quick-else" id="btn-wird-elsewhere">موضع آخر</button>
+      </div>
+      <div class="wird-quick-week" id="wird-quick-week" aria-label="أيام الأسبوع"></div>
+    </section>
+
+    <div class="dash-tiles needs-data">
+      <button class="dash-tile" data-tab="learn">
+        <span class="dash-tile-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/></svg></span>
+        <span class="dash-tile-title">ابدأ الحفظ</span>
+        <span class="dash-tile-sub" id="dash-learn-sub"></span>
+      </button>
+      <button class="dash-tile" id="btn-start-challenge">
+        <span class="dash-tile-icon gold"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M13 2L5 13h6l-1 9 8-11h-6z"/></svg></span>
+        <span class="dash-tile-title">تحدّي تعاهد اليوم</span>
+        <span class="dash-tile-sub" id="challenge-desc">آيات عشوائية مما حفظت</span>
+      </button>
+      <button class="dash-tile" data-tab="review">
+        <b class="dash-tile-num due" id="dash-due">0</b>
+        <span class="dash-tile-title">مستحقة اليوم</span>
+        <span class="dash-tile-sub" id="dash-due-sub"></span>
+      </button>
+      <button class="dash-tile" data-tab="account">
+        <b class="dash-tile-num streak"><span class="dash-flame"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-3.5 2-5.5.8 1.5 2 2 2 2S10 6 12 3z"/></svg></span><span id="dash-streak">0</span></b>
+        <span class="dash-tile-title">أيام متتالية</span>
+        <span class="dash-tile-sub"><span id="dash-mastered">0</span> آية محفوظة</span>
+      </button>
+    </div>
+    <button class="dash-more needs-data" data-tab="account">كل الإحصائيات وخطة الورد في «حسابي»<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+
+    <p class="balance-note hidden" id="balance-note"></p>
+
+    <!-- What is in the plan but not yet memorized: ayahs waiting their turn,
+         and ayahs whose owner says they are already known and has still to
+         show it. Neither is in the review cycle nor in the count. -->
+    <div class="panel pending-card hidden" id="pending-card">
+      <h2 id="pending-heading"></h2>
+      <p class="muted" id="pending-lead"></p>
+      <div id="pending-list" class="pending-list"></div>
+    </div>
+
+    <section class="panel plan-card needs-data">
+      <div class="plan-card-head">
+        <h2>خطة الحفظ الحالية</h2>
+        <span>حسب أقرب مراجعة</span>
+      </div>
+      <div id="plan-list" class="plan-list"></div>
+    </section>
+
+    <div class="panel meaning-day-card hidden" id="meaning-day-card">
+      <h2>💡 معنى تعلّمته اليوم</h2>
+      <p class="meaning-day-word" id="meaning-day-word"></p>
+      <p class="meaning-day-meaning" id="meaning-day-meaning"></p>
+      <p class="muted" id="meaning-day-ref"></p>
+    </div>
+
+    <!-- An ayah to carry through the day, the same one all day. -->
+    <div class="verse-day">
+      <div class="verse-day-text" id="verse-day-text"></div>
+      <div class="verse-day-ref" id="verse-day-ref"></div>
+    </div>
+  </section>
+
+  <!-- ACCOUNT: everything about the reader's own progress, and the plan for
+       their daily reading - what used to sit below the dashboard's fold. -->
+  <section id="tab-account" class="tab-panel">
+    <div class="account-hero">
+      <span class="account-avatar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg></span>
+      <div class="account-hero-text">
+        <h2 id="account-name">حسابي</h2>
+        <p id="account-since"></p>
+      </div>
+      <span class="account-points"><span class="coin-icon" id="account-coin-icon"></span><span id="account-points-value">0</span></span>
+    </div>
 
     <div class="stats-grid needs-data">
       <div class="stat-card">
@@ -435,22 +514,16 @@
       </div>
     </div>
 
-    <p class="balance-note hidden" id="balance-note"></p>
-
-    <div class="share-row needs-data">
-      <button class="btn" id="btn-share-progress">🌿 شارك تقدّمي</button>
-    </div>
-
     <div class="panel overall-progress-card needs-data">
       <div class="overall-progress-header">
-        <h2>📈 تقدمك في حفظ القرآن</h2>
+        <h2>تقدّمك في حفظ القرآن</h2>
         <span id="overall-progress-text" class="muted">0 / 6236 (0%)</span>
       </div>
       <div class="progress-bar"><div id="overall-progress-fill" class="progress-fill"></div></div>
       <p id="memorization-since-text" class="muted overall-progress-since"></p>
 
       <details class="mushaf-map activity-map" id="activity-map">
-        <summary class="mushaf-map-summary">🗓️ سجلّ نشاطك</summary>
+        <summary class="mushaf-map-summary">سجلّ نشاطك</summary>
         <p class="muted" id="activity-summary"></p>
         <div class="activity-calendar" id="activity-calendar"></div>
         <p class="muted activity-caption" id="activity-caption"></p>
@@ -466,7 +539,7 @@
       </details>
 
       <details class="mushaf-map" id="mushaf-map">
-        <summary class="mushaf-map-summary">🗺️ خريطة الحفظ في المصحف</summary>
+        <summary class="mushaf-map-summary">خريطة الحفظ في المصحف</summary>
         <p class="muted" id="mushaf-map-summary"></p>
         <div class="mushaf-map-grid" id="mushaf-map-grid"></div>
         <div class="mushaf-map-legend">
@@ -478,32 +551,27 @@
       </details>
     </div>
 
-    <!-- What is in the plan but not yet memorized: ayahs waiting their turn,
-         and ayahs whose owner says they are already known and has still to
-         show it. Neither is in the review cycle nor in the count. -->
-    <div class="panel pending-card hidden" id="pending-card">
-      <h2 id="pending-heading"></h2>
-      <p class="muted" id="pending-lead"></p>
-      <div id="pending-list" class="pending-list"></div>
-    </div>
-
-    <div class="panel needs-data">
-      <h2>خطة الحفظ الحالية</h2>
-      <p class="muted">مرتبة حسب أقرب موعد مراجعة (التكرار المتباعد الذكي) — اضغط على اسم السورة لعرض آياتها. وما حفظتَه كاملًا يمكن تذهيبه بنقاطك <span class="coin-icon coin-sm"></span></p>
-      <div id="plan-list" class="plan-list"></div>
-    </div>
-
-    <div class="panel needs-data">
-      <h2>التقدم حسب السورة</h2>
-      <div id="surah-progress" class="surah-progress-list"></div>
-    </div>
-
-    <div class="panel wird-card needs-data">
-      <div class="wird-header">
-        <div>
-          <h2>🌙 ورد اليوم</h2>
-          <p id="wird-today-date" class="muted"></p>
+    <!-- The day's reading: how much, this week, and where. -->
+    <section class="panel wird-plan-box needs-data" id="wird-plan-box">
+      <div class="wird-plan-box-head">
+        <h2>خطة قراءة الورد</h2>
+        <span id="wird-month-total"></span>
+      </div>
+      <div class="wird-target-control">
+        <div class="wird-type-toggle">
+          <button type="button" class="wird-type-btn" data-type="ayahs">آية</button>
+          <button type="button" class="wird-type-btn" data-type="pages">صفحة</button>
+          <button type="button" class="wird-type-btn" data-type="open">مفتوح</button>
         </div>
+        <div class="wird-target-row" id="wird-target-field">
+          <span class="wird-target-label">الهدف اليومي</span>
+          <span class="wird-stepper">
+            <button type="button" class="wird-step" data-step="-1" aria-label="أنقص">−</button>
+            <label class="wird-target-value"><input type="number" id="wird-target-input" min="1" max="604" value="5" aria-label="الهدف اليومي"> <span id="wird-target-unit">آية/يوم</span></label>
+            <button type="button" class="wird-step" data-step="1" aria-label="زد">+</button>
+          </span>
+        </div>
+        <p class="muted wird-open-note hidden" id="wird-open-note">بلا عدد مطلوب — اقرأ وقلّب الصفحات كما تشاء، وتوقّف حيث شئت، ويُحسب لك اليوم بمجرّد أن تقرأ.</p>
       </div>
       <div class="wird-progress">
         <div class="wird-ring" id="wird-ring">
@@ -511,10 +579,45 @@
         </div>
         <div class="wird-week" id="wird-week"></div>
       </div>
-    </div>
+      <p id="wird-today-date" class="muted wird-today-date"></p>
+      <div class="mushaf-card">
+        <span class="wird-where">أين تقرأ؟</span>
+
+      <div class="mushaf-mode-toggle">
+        <button type="button" class="mushaf-mode-btn active" data-mushaf-mode="range">نطاق آيات</button>
+        <button type="button" class="mushaf-mode-btn" data-mushaf-mode="page">رقم الصفحة</button>
+      </div>
+
+      <div id="mushaf-range-controls" class="mushaf-controls">
+        <div class="combo" id="mushaf-surah-combo">
+          <input type="text" id="mushaf-surah-combo-input" placeholder="ابحث عن سورة..." autocomplete="off">
+          <div class="combo-list hidden" id="mushaf-surah-combo-list"></div>
+        </div>
+        <div class="range-inputs">
+          <label>
+            من آية
+            <input type="number" id="mushaf-from" min="1" value="1">
+          </label>
+          <span class="range-dash">–</span>
+          <label>
+            إلى آية
+            <input type="number" id="mushaf-to" min="1" value="5">
+          </label>
+        </div>
+      </div>
+
+      <div id="mushaf-page-controls" class="mushaf-controls hidden">
+        <label class="mushaf-page-field">
+          رقم الصفحة (١-٦٠٤)
+          <input type="number" id="mushaf-page-input" min="1" max="604" placeholder="مثال: 262">
+        </label>
+      </div>
+        <button id="btn-mushaf-load" class="btn primary mushaf-load-btn"></button>
+      </div>
+    </section>
 
     <div class="panel wird-plan-card needs-data" id="wird-plan-card">
-      <h2 id="wird-plan-heading">🤝 عهد الورد</h2>
+      <h2 id="wird-plan-heading">عهد الورد</h2>
 
       <div id="wird-plan-view" class="hidden">
         <p class="wird-plan-sentence" id="wird-plan-sentence"></p>
@@ -559,67 +662,16 @@
       </details>
     </div>
 
-    <div class="panel meaning-day-card hidden" id="meaning-day-card">
-      <h2>💡 معنى تعلّمته اليوم</h2>
-      <p class="meaning-day-word" id="meaning-day-word"></p>
-      <p class="meaning-day-meaning" id="meaning-day-meaning"></p>
-      <p class="muted" id="meaning-day-ref"></p>
+    <div class="panel surah-progress-card needs-data">
+      <h2>التقدّم حسب السورة</h2>
+      <div id="surah-progress" class="surah-progress-list"></div>
     </div>
 
-    <div class="panel mushaf-card">
-      <h2>📖 قراءة اليوم من المصحف</h2>
-      <p class="muted">اقرأ بملء الشاشة بمعزل عن الحفظ والمراجعة - يُضاف ما تقرؤه إلى ورد اليوم عند تأكيد إنهاء القراءة. يتذكّر التطبيق آخر موضع توقفت عنده ليبدأ منه المرة القادمة.</p>
-
-      <!-- The daily target lives here, beside the reading it measures, rather
-           than up in the wird card: setting it meant scrolling up, and
-           checking what you had set meant scrolling up again. -->
-      <div class="wird-target-control">
-        <div class="wird-type-toggle">
-          <button type="button" class="wird-type-btn" data-type="ayahs">آية</button>
-          <button type="button" class="wird-type-btn" data-type="pages">صفحة</button>
-          <button type="button" class="wird-type-btn" data-type="open">مفتوح</button>
-        </div>
-        <label id="wird-target-field">
-          الهدف:
-          <input type="number" id="wird-target-input" min="1" max="604" value="5">
-          <span id="wird-target-unit">آية/يوم</span>
-        </label>
-        <p class="muted wird-open-note hidden" id="wird-open-note">بلا عدد مطلوب — اقرأ وقلّب الصفحات كما تشاء، وتوقّف حيث شئت، ويُحسب لك اليوم بمجرّد أن تقرأ.</p>
-      </div>
-
-      <div class="mushaf-mode-toggle">
-        <button type="button" class="mushaf-mode-btn active" data-mushaf-mode="range">نطاق آيات</button>
-        <button type="button" class="mushaf-mode-btn" data-mushaf-mode="page">رقم الصفحة</button>
-      </div>
-
-      <div id="mushaf-range-controls" class="mushaf-controls">
-        <div class="combo" id="mushaf-surah-combo">
-          <input type="text" id="mushaf-surah-combo-input" placeholder="ابحث عن سورة..." autocomplete="off">
-          <div class="combo-list hidden" id="mushaf-surah-combo-list"></div>
-        </div>
-        <div class="range-inputs">
-          <label>
-            من آية
-            <input type="number" id="mushaf-from" min="1" value="1">
-          </label>
-          <span class="range-dash">–</span>
-          <label>
-            إلى آية
-            <input type="number" id="mushaf-to" min="1" value="5">
-          </label>
-        </div>
-      </div>
-
-      <div id="mushaf-page-controls" class="mushaf-controls hidden">
-        <label class="mushaf-page-field">
-          رقم الصفحة (١-٦٠٤)
-          <input type="number" id="mushaf-page-input" min="1" max="604" placeholder="مثال: 262">
-        </label>
-      </div>
-
-      <button id="btn-mushaf-load" class="btn primary mushaf-load-btn"></button>
+    <div class="panel account-links">
+      <button class="account-link" id="btn-share-progress"><span class="row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 4.2L19 5l-1.2 4.6L22 12l-4.2 2.4L19 19l-4.6-1.2L12 22l-2.4-4.2L5 19l1.2-4.6L2 12l4.2-2.4L5 5l4.6 1.2z"/></svg></span><span class="row-label">شارك تقدّمي</span><span class="row-value">صورة للمشاركة</span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button class="account-link" id="btn-account-data"><span class="row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg></span><span class="row-label">بياناتك</span><span class="row-value">نسخة احتياطية</span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button class="account-link" id="btn-account-settings"><span class="row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></span><span class="row-label">الإعدادات</span><span class="row-value">القارئ · المظهر</span><svg class="row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg></button>
     </div>
-
   </section>
 
   <!-- LEARN (guided sequential memorization) -->
@@ -962,9 +1014,11 @@
      slot. Nothing here is graded and nothing is scheduled. -->
 <div id="recite-overlay" class="tasmee-overlay recite-overlay modal-closed">
   <div class="tasmee-header">
-    <button id="btn-recite-close" class="icon-only-btn" aria-label="إنهاء التسميع">✕</button>
-    <span id="recite-position"></span>
+    <button id="btn-recite-close" class="icon-only-btn" aria-label="إنهاء التسميع"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <span class="tasmee-title">التسميع</span>
+    <span class="tasmee-head-end"></span>
   </div>
+  <span class="recite-pill" id="recite-position"></span>
 
   <div class="recite-setup" id="recite-setup">
     <p class="recite-lead">🎙️ سمِّع على الصفحة</p>
@@ -984,6 +1038,9 @@
 
   <div class="tasmee-body recite-body hidden" id="recite-body">
     <div class="recite-page" id="recite-page"></div>
+    <div class="recite-legend" aria-hidden="true">
+      <span class="ok">تحقّق نطقها</span><span class="bad">خطأ مؤكَّد</span><span class="maybe">محتمل</span><span class="unread">لم تُقرأ</span>
+    </div>
   </div>
 
   <div class="recite-summary hidden" id="recite-summary"></div>
@@ -997,18 +1054,25 @@
     <!-- What was wrong in a word just recited - a letter or a vowel - said
          while the reciter goes on. -->
     <p class="recite-fix hidden" id="recite-fix" role="status" aria-live="polite"></p>
-    <p class="recite-status" id="recite-status"></p>
     <div class="recite-bar">
-      <button class="btn recite-side" id="btn-recite-save">احفظ موضعي</button>
-      <button class="mic-btn mic-fab" id="btn-recite-mic" aria-label="ابدأ التسميع"></button>
-      <button class="btn recite-side" id="btn-recite-finish">أنهِ</button>
+      <div class="recite-mic-row">
+        <span class="recite-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <button class="mic-btn mic-fab" id="btn-recite-mic" aria-label="ابدأ التسميع"></button>
+        <span class="recite-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      </div>
+      <p class="recite-status" id="recite-status"></p>
+      <div class="recite-btns">
+        <button class="btn recite-side" id="btn-recite-save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg>احفظ موضعي</button>
+        <button class="btn recite-side recite-finish" id="btn-recite-finish">أنهِ واعرض النتيجة<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+      </div>
     </div>
   </div>
 </div>
 
 <div id="seam-overlay" class="tasmee-overlay seam-overlay modal-closed">
   <div class="tasmee-header">
-    <button id="btn-seam-close" class="icon-only-btn" aria-label="إنهاء التمرين">✕</button>
+    <button id="btn-seam-close" class="icon-only-btn" aria-label="إنهاء التمرين"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    <span class="tasmee-title">وصل الآيات</span>
     <span id="seam-position">1 / 1</span>
   </div>
   <div class="tasmee-body">
@@ -1031,18 +1095,31 @@
 
 <div id="mushaf-reader-overlay" class="mushaf-reader-overlay modal-closed">
   <div class="mushaf-reader-header">
-    <button id="btn-mushaf-reader-close" class="icon-only-btn" aria-label="إغلاق">✕</button>
-    <span id="mushaf-reader-page-label" class="muted"></span>
+    <button id="btn-mushaf-reader-close" class="icon-only-btn" aria-label="إغلاق"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="reader-titles">
+      <span class="reader-surah" id="reader-surah-title"></span>
+      <span id="mushaf-reader-page-label"></span>
+    </div>
+    <span class="reader-wird-pill" id="reader-wird-pill"></span>
   </div>
-  <div class="mushaf-reader-body" id="mushaf-reader-body">
-    <p id="mushaf-reader-text" class="mushaf-text"></p>
-  </div>
-  <div class="mushaf-reader-footer">
-    <button id="btn-mushaf-reader-prev" class="btn"></button>
-    <!-- Only for an open reading, where the forward button never turns into
-         "أنهيت" because there is always another page. -->
-    <button id="btn-mushaf-reader-done" class="btn hidden">✅ أنهيت</button>
-    <button id="btn-mushaf-reader-next" class="btn primary"></button>
+  <!-- Today's wird, one segment per page loaded for it. -->
+  <div class="reader-progress" id="reader-progress" aria-hidden="true"></div>
+  <div class="reader-sheet">
+    <div class="reader-frame">
+      <div class="mushaf-reader-body" id="mushaf-reader-body">
+        <p id="mushaf-reader-text" class="mushaf-text"></p>
+      </div>
+      <div class="reader-foot-row" aria-hidden="true">
+        <span>آخر موضع حُفظ تلقائيًا</span>
+        <span class="reader-page-num" id="reader-page-num"></span>
+        <span>اسحب للتقليب</span>
+      </div>
+    </div>
+    <div class="mushaf-reader-footer">
+      <button id="btn-mushaf-reader-prev" class="reader-nav reader-prev" aria-label="الصفحة السابقة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button id="btn-mushaf-reader-done" class="reader-done"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>أنهيت القراءة</button>
+      <button id="btn-mushaf-reader-next" class="reader-nav reader-next" aria-label="الصفحة التالية"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+    </div>
   </div>
 </div>
 
@@ -1050,9 +1127,27 @@
 <div id="voice-modal-overlay" class="voice-modal-overlay modal-closed">
   <div class="voice-modal">
     <div class="voice-modal-header">
-      <h2>🎤 اختبار التسميع</h2>
+      <div class="voice-modal-titles">
+        <h2>اختبار التسميع</h2>
+        <p class="voice-modal-ref" id="voice-modal-ref"></p>
+      </div>
       <button id="btn-voice-close" class="icon-only-btn" aria-label="إغلاق">✕</button>
     </div>
+    <div class="voice-legend" aria-hidden="true">
+      <span class="ok">صحيح</span><span class="maybe">محتمل</span><span class="bad">خطأ</span>
+    </div>
+
+    <!-- Live: the ayah followed as it is recited. A word is written only once
+         it has been said; every word still ahead is the same blank, so
+         neither its text nor its length is shown before its time. -->
+    <div id="voice-live" class="voice-live hidden" aria-live="polite">
+      <p id="voice-live-count" class="voice-live-count"></p>
+      <div id="voice-live-words" class="voice-live-words"></div>
+      <p id="voice-live-note" class="voice-live-note"></p>
+    </div>
+    <div class="voice-live-empty" aria-hidden="true"></div>
+
+    <div class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
 
     <div class="voice-mic-area">
       <button id="btn-voice-mic" class="voice-mic-btn" aria-label="ابدأ التسجيل">
@@ -1066,15 +1161,6 @@
       <p id="voice-breath-note" class="voice-breath-note hidden">أخضر: يسمعك، فأكمل. أحمر: لا يسمعك بعد. إن توقّفت لالتقاط النفس فانتظر النغمة والأخضر — ما يُقال قبلهما لا يصل.</p>
     </div>
 
-    <!-- Live: the ayah followed as it is recited. A word is written only once
-         it has been said; every word still ahead is the same blank, so
-         neither its text nor its length is shown before its time. -->
-    <div id="voice-live" class="voice-live hidden" aria-live="polite">
-      <p id="voice-live-count" class="voice-live-count"></p>
-      <div id="voice-live-words" class="voice-live-words"></div>
-      <p id="voice-live-note" class="voice-live-note"></p>
-    </div>
-
     <!-- What the engine heard, kept read-only above the chips it is
          corrected in, with earlier attempts on the same ayah. -->
     <div id="voice-heard" class="voice-heard hidden"></div>
@@ -1082,8 +1168,8 @@
     <div id="voice-score-area" class="voice-score-area hidden"></div>
 
     <div id="voice-modal-actions" class="voice-modal-actions hidden">
-      <button id="btn-voice-retry" class="btn">🔁 إعادة التسجيل</button>
-      <button id="btn-voice-verify" class="btn primary">✅ تحقق</button>
+      <button id="btn-voice-retry" class="btn">ابدأ من جديد</button>
+      <button id="btn-voice-verify" class="btn primary">انتهيت</button>
     </div>
   </div>
 </div>

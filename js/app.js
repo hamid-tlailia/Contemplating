@@ -908,6 +908,8 @@ function renderPointsDisplay() {
   if (el) { el.textContent = compactNumber(shown); el.title = `${shown}`; }
   const headerEl = document.getElementById("header-points-value");
   if (headerEl) { headerEl.textContent = compactNumber(shown); headerEl.title = `${shown}`; }
+  const accountEl = document.getElementById("account-points-value");
+  if (accountEl) { accountEl.textContent = compactNumber(shown); accountEl.title = `${shown}`; }
   const note = document.getElementById("points-note");
   if (note) {
     const cheapest = cheapestUnowned();
@@ -1921,7 +1923,7 @@ document.querySelectorAll("button[data-tab]").forEach((btn) => {
 //     the app.
 //
 // Each tab also keeps its own scroll position, the way separate pages would.
-const TAB_ROUTES = ["dashboard", "learn", "browse", "review"];
+const TAB_ROUTES = ["dashboard", "learn", "browse", "review", "account"];
 let slideDirection = null; // "next" | "prev" while a swipe is switching tabs
 
 // Two of the overlays are pages of their own rather than passing dialogs:
@@ -1936,6 +1938,7 @@ const OVERLAY_ROUTES = {
     // meant to fold away.
     open: () => {
       document.querySelectorAll("#settings-overlay .settings-group").forEach((d) => { d.open = false; });
+      syncSettingSegments();
       document.getElementById("settings-overlay").classList.remove("modal-closed");
     },
     close: () => document.getElementById("settings-overlay").classList.add("modal-closed"),
@@ -2094,7 +2097,8 @@ function switchTab(tab, { fromHistory = false, from = null } = {}) {
   }
   slideDirection = null;
   syncFooterVisibility();
-  if (tab === "dashboard") renderDashboard();
+  // حسابي shows the numbers renderDashboard keeps, so it is drawn by it too.
+  if (tab === "dashboard" || tab === "account") renderDashboard();
   if (tab === "review" && !isChallengeMode && !isEphemeralReview) startReviewSession();
   if (tab === "learn") loadLearnAyah();
   // Opening a tab starts at its top. The remembered per-tab offset is only
@@ -2179,6 +2183,7 @@ function renderDashboard() {
   document.getElementById("stat-new").textContent = surahsInProgress();
   document.getElementById("stat-mastered").textContent = masteredCount;
   document.getElementById("stat-streak").textContent = computeStreak();
+  renderDashboardSummary({ dueCount, masteredCount });
 
   const TOTAL_QURAN_AYAHS = 6236;
   const overallPct = Math.min(100, (masteredCount / TOTAL_QURAN_AYAHS) * 100);
@@ -2199,6 +2204,17 @@ function renderDashboard() {
   sinceEl.textContent = firstMemorized
     ? `تحفظ منذ ${formatArabicDate(firstMemorized)} (${formatDurationSince(firstMemorized)})`
     : "";
+  const accountName = document.getElementById("account-name");
+  if (accountName) {
+    const age = AGE_MODES.find((m) => m.id === state.ageMode);
+    accountName.textContent = !age || age.id === "adult" ? "الحفظ لنفسي" : `الحفظ: ${age.label} ${age.emoji}`;
+  }
+  const accountSince = document.getElementById("account-since");
+  if (accountSince) {
+    accountSince.textContent = firstMemorized
+      ? `${formatDurationSince(firstMemorized)} مع القرآن · منذ ${formatArabicDate(firstMemorized)}`
+      : "ابدأ بآية، وهنا تجتمع أرقامك كلّها.";
+  }
 
   // Nothing added at all, not merely nothing memorized: an ayah part-way
   // through its rounds is still a reason to see the whole dashboard.
@@ -2255,24 +2271,42 @@ function renderDashboard() {
         // itself when the row runs out of width; the disclosure arrow sits in
         // a column of its own so it stays put at any screen size, and the
         // name is never broken across lines to make room for a badge.
+        // One row per surah, as the design draws it: the name, a line saying
+        // where it stands, a bar for how much of it is memorized, and a chip
+        // for when it is next asked for. What can be DONE with the surah -
+        // recite it, carry on with it, gild it, drop it - is a row of
+        // buttons inside, under the ayahs, where opening the row reveals it.
+        const meta = (surahListCache || []).find((x) => x.number === surahNum);
+        const total = meta ? meta.numberOfAyahs : items2.length;
+        const pct = Math.min(100, Math.round((memorizedInGroup / Math.max(1, total)) * 100));
+        const lastDone = items2.reduce((m, i) => (i.lastReviewed && (!m || i.lastReviewed > m) ? i.lastReviewed : m), null);
+        const sinceDone = daysSinceISO(lastDone);
+        const subParts = [];
+        if (memorizedInGroup) subParts.push(memorizedInGroup === total ? `${total} آية · محفوظة` : `${memorizedInGroup} من ${total} آية`);
+        if (learningInGroup.length) subParts.push(`${learningInGroup.length} قيد الحفظ`);
+        if (gilded) subParts.push("مُذهَّبة ✦");
+        else if (sinceDone !== null && sinceDone > 0 && memorizedInGroup) subParts.push(`آخر مراجعة قبل ${sinceDone} ${sinceDone === 1 ? "يوم" : sinceDone <= 10 ? "أيام" : "يومًا"}`);
+        let chip = "", chipCls = "later";
+        if (dueInGroup) { chip = "راجِع اليوم"; chipCls = "due"; }
+        else {
+          const next = items2.filter((i) => i.learningStage === "srs" && i.due > today).map((i) => i.due).sort()[0];
+          const days = next ? -daysSinceISO(next) : null;
+          if (days === 1) { chip = "غدًا"; chipCls = "soon"; }
+          else if (days) chip = `بعد ${days} ${days <= 10 ? "أيام" : "يومًا"}`;
+          else if (learningInGroup.length) { chip = "قيد الحفظ"; chipCls = "soon"; }
+        }
         summary.innerHTML = `
           <span class="plan-surah-body">
             <span class="plan-surah-head">
-              <span class="plan-surah-name">📖 ${group.name}</span>
+              <span class="plan-surah-name">${group.name}</span>
             </span>
-            <span class="plan-surah-tags">${
-              memorizedInGroup ? `<span class="plan-surah-count">${memorizedInGroup} آية</span>` : ""
-            }${
-              dueInGroup ? `<span class="badge due">${dueInGroup} مستحقة</span>` : ""
-            }${
-              learningInGroup.length ? `<span class="badge learning">${learningInGroup.length} قيد الحفظ</span>` : ""
-            }<span class="plan-surah-actions"></span></span>
+            <span class="plan-surah-sub">${subParts.join(" · ")}</span>
+            <span class="plan-surah-bar" aria-hidden="true"><span style="width:${pct}%"></span></span>
           </span>
-          <span class="plan-surah-side">
-            <span class="plan-surah-caret" aria-hidden="true">◀</span>
-          </span>
+          ${chip ? `<span class="plan-chip ${chipCls}">${chip}</span>` : ""}
         `;
-        const actions = summary.querySelector(".plan-surah-actions");
+        const actions = document.createElement("div");
+        actions.className = "plan-surah-actions";
         // A surah with ayahs still under the rounds can be taken up now
         // without disturbing the place in the sequence - unless the learn
         // tab is already standing on it, in which case there is nowhere to go.
@@ -2280,10 +2314,10 @@ function renderDashboard() {
         if (learningInGroup.length && activePointer.surah !== surahNum) {
           const go = document.createElement("button");
           go.type = "button";
-          go.className = "plan-resume-btn";
+          go.className = "btn plan-resume-btn";
           go.title = `تابع حفظ ${group.name} من الآية ${learningInGroup[0].ayah}`;
           go.setAttribute("aria-label", `تابع حفظ ${group.name} من الآية ${learningInGroup[0].ayah}`);
-          go.textContent = "تابِع";
+          go.textContent = "تابِع حفظها";
           go.addEventListener("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -2293,16 +2327,11 @@ function renderDashboard() {
         }
         // Straight from the surah whose row this is: recite it onto the blank
         // page. Offered only where there is something memorized to recite.
-        // The microphone and the tick sit with the name, not down in the row
-        // of marks: they are what this surah IS and what you do with it,
-        // while the ring, the badges and the buttons are its state and its
-        // housekeeping.
-        const head = summary.querySelector(".plan-surah-head");
         if (memorizedInGroup > 0 && voiceSupported()) {
           const say = document.createElement("button");
           say.type = "button";
-          say.className = "plan-recite-btn";
-          say.innerHTML = ICONS.mic;
+          say.className = "btn plan-recite-btn";
+          say.innerHTML = `${ICONS.mic}<span>سمِّعها على الصفحة</span>`;
           say.title = `سمِّع ${group.name} على صفحة فارغة`;
           say.setAttribute("aria-label", `سمِّع ${group.name} على صفحة فارغة`);
           say.addEventListener("click", (e) => {
@@ -2311,41 +2340,15 @@ function renderDashboard() {
             const nums = items2.filter((i) => i.learningStage === "srs").map((i) => i.ayah);
             openReciteSession({ kind: "surah", surah: surahNum, from: nums[0], to: nums[nums.length - 1] });
           });
-          head.appendChild(say);
+          actions.appendChild(say);
         }
-        // Added and thought better of: takes the whole surah out of the plan,
-        // memorized ayahs and all. It sits at the far end of the name's own
-        // line rather than among the marks below, because it is not a mark:
-        // it undoes the row it is on. Nothing happens on the tap itself -
-        // what it costs is said first, and plainly.
-        const drop = document.createElement("button");
-        drop.type = "button";
-        drop.className = "plan-drop-btn";
-        // Drawn, not typed: a ✕ from the font sits wherever its own metrics
-        // put it, which in a 24px circle was visibly high. Two lines through
-        // the middle of the box are in the middle of the box.
-        drop.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7 L17 17 M17 7 L7 17"/></svg>`;
-        drop.title = `احذف ${group.name} من الخطة`;
-        drop.setAttribute("aria-label", `احذف سورة ${group.name} كاملةً من خطة الحفظ`);
-        drop.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          deleteSurahFromPlan(surahNum, group.name);
-        });
-        // A column of its own at the row's left edge, above the arrow. Put on
-        // the name's line it was one thing too many for a gilded row - the
-        // frame takes width from both sides - and it wrapped down alone.
-        summary.querySelector(".plan-surah-side").prepend(drop);
         if (offer) {
           const btn = document.createElement("button");
           btn.type = "button";
-          btn.className = "gild-btn";
+          btn.className = "btn gild-btn";
           btn.title = `حفظتها كاملة — ذهّبها مقابل ${pointsText(GILD_PRICE)}`;
           btn.setAttribute("aria-label", `تذهيب ${group.name} مقابل ${pointsText(GILD_PRICE)}`);
-          btn.innerHTML = `<span class="gild-btn-price">${GILD_PRICE}</span>${coinIconHTML("coin-sm")}`;
-          // Inside a <summary>, a click is the toggle - so the button has to
-          // take the event out of the summary's hands or buying would open
-          // and close the group underneath the confirm dialog.
+          btn.innerHTML = `<span>ذهّبها</span><span class="gild-btn-price">${GILD_PRICE}</span>${coinIconHTML("coin-sm")}`;
           btn.addEventListener("click", (e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -2353,36 +2356,31 @@ function renderDashboard() {
           });
           actions.appendChild(btn);
         }
-        // The lower line is a fixed place, not a spillover: badges and
-        // buttons always sit there and never mix into the name's line, so
-        // every row in the list reads the same way. It disappears only when
-        // there is genuinely nothing to put on it.
-        // The tick only goes on a surah that is illuminated - which already
-        // means memorized whole - so what it says is true whenever it is
-        // there, and it comes off with the frame if an ayah leaves the plan.
-        const tags = summary.querySelector(".plan-surah-tags");
-        // Under the name, in one row with the badges and the buttons: how
-        // much of the surah is memorized, drawn as a ring, and the tick when
-        // it is all of it and illuminated. A mark left up beside the name was
-        // a second row's worth of marks in two different places.
-        const ring = surahProgressRingNode(surahNum, group.name);
-        if (ring) tags.insertBefore(ring, tags.firstChild);
+        // Added and thought better of: takes the whole surah out of the plan,
+        // memorized ayahs and all. What it costs is said first, and plainly.
+        const drop = document.createElement("button");
+        drop.type = "button";
+        drop.className = "btn plan-drop-btn";
+        drop.textContent = "احذفها من الخطة";
+        drop.title = `احذف ${group.name} من الخطة`;
+        drop.setAttribute("aria-label", `احذف سورة ${group.name} كاملةً من خطة الحفظ`);
+        drop.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          deleteSurahFromPlan(surahNum, group.name);
+        });
+        actions.appendChild(drop);
         // The tick is for the surah being memorized whole, which is what it
         // says; the gold frame around it already says it was illuminated.
         if (surahFullyMemorized(surahNum)) {
           const nameEl = summary.querySelector(".plan-surah-name");
           nameEl.parentNode.insertBefore(gildCheckNode(), nameEl.nextSibling);
         }
-        // The row hides only when it is genuinely empty. It used to ask about
-        // badges alone, and now that the count and the ring live here too, a
-        // surah with neither a badge nor a button - آل عمران, four ayahs in,
-        // nothing due - had its count and its ring hidden along with the row.
-        const hasMarks = tags.querySelector(".plan-surah-count, .badge, .surah-ring");
-        tags.classList.toggle("hidden", !hasMarks && !actions.childElementCount);
         details.appendChild(summary);
         const itemsContainer = document.createElement("div");
         itemsContainer.className = "plan-surah-items";
         items2.forEach((item) => itemsContainer.appendChild(buildPlanItemRow(item, today)));
+        itemsContainer.appendChild(actions);
         details.appendChild(itemsContainer);
         planList.appendChild(details);
       });
@@ -2402,6 +2400,9 @@ function renderDashboard() {
 // format) rather than a single letter - single letters like ح/خ/ج look too
 // similar to tell apart at a glance in a small circle.
 const WIRD_DAY_FULL = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"]; // Sun..Sat, matches Date#getDay()
+// One letter each, for the strip on the dashboard: the letter that sets the
+// day apart, since all but two of the names begin with ال.
+const WIRD_DAY_LETTER = ["ح", "ن", "ث", "ر", "خ", "ج", "س"];
 
 // ---------- The when/where commitment ("عهد الورد") ----------
 //
@@ -2857,6 +2858,15 @@ function renderWirdCard() {
 
   const todayDateEl = document.getElementById("wird-today-date");
   if (todayDateEl) todayDateEl.textContent = formatArabicDate(today);
+  renderWirdQuick({ counts, open, target, todayCount, pct });
+  const monthEl = document.getElementById("wird-month-total");
+  if (monthEl) {
+    const month = today.slice(0, 7);
+    const sum = (c) => Object.entries(c || {}).reduce((n, [d, v]) => (d.startsWith(month) ? n + (v || 0) : n), 0);
+    const pagesRead = sum(state.dailyPageCounts);
+    const ayahsRead = sum(state.dailyCounts);
+    monthEl.textContent = pagesRead || ayahsRead ? `هذا الشهر: ${pagesRead} صفحة · ${ayahsRead} آية` : "";
+  }
 
   const weekEl = document.getElementById("wird-week");
   if (weekEl) {
@@ -2887,7 +2897,7 @@ function renderWirdCard() {
       const dayEl = document.createElement("div");
       dayEl.className = `wird-day${met ? " met" : ""}${isToday ? " today" : ""}${upcoming ? " upcoming" : ""}`;
       dayEl.title = upcoming ? `${iso}: لم يحن بعد` : (open ? `${iso}: ${count}` : `${iso}: ${count}/${target}`);
-      dayEl.textContent = WIRD_DAY_FULL[d.getDay()];
+      dayEl.innerHTML = `<i></i>${WIRD_DAY_LETTER[d.getDay()]}`;
       weekEl.appendChild(dayEl);
       if (isToday) todayEl = dayEl;
     }
@@ -2904,6 +2914,113 @@ function renderWirdCard() {
       todayEl.scrollIntoView({ behavior: "instant", inline: "center", block: "nearest" });
       window.scrollTo(pageX, pageY);
     }
+  }
+}
+
+// One short ayah a day, the same one all day - a line to carry, not a lesson.
+const VERSES_OF_THE_DAY = [
+  ["وَمَا تَوْفِيقِىٓ إِلَّا بِٱللَّهِ", "هود: ٨٨"],
+  ["فَٱذْكُرُونِىٓ أَذْكُرْكُمْ", "البقرة: ١٥٢"],
+  ["إِنَّ مَعَ ٱلْعُسْرِ يُسْرًا", "الشرح: ٦"],
+  ["وَقُل رَّبِّ زِدْنِى عِلْمًا", "طه: ١١٤"],
+  ["أَلَا بِذِكْرِ ٱللَّهِ تَطْمَئِنُّ ٱلْقُلُوبُ", "الرعد: ٢٨"],
+  ["وَلَقَدْ يَسَّرْنَا ٱلْقُرْءَانَ لِلذِّكْرِ", "القمر: ١٧"],
+  ["إِنَّ ٱللَّهَ مَعَ ٱلصَّٰبِرِينَ", "البقرة: ١٥٣"],
+  ["وَرَتِّلِ ٱلْقُرْءَانَ تَرْتِيلًا", "المزمل: ٤"],
+  ["فَإِنِّى قَرِيبٌ", "البقرة: ١٨٦"],
+  ["وَٱللَّهُ خَيْرُ ٱلرَّٰزِقِينَ", "الجمعة: ١١"],
+];
+function renderVerseOfTheDay() {
+  const text = document.getElementById("verse-day-text");
+  if (!text) return;
+  const n = Math.floor(new Date(`${todayISO()}T00:00:00Z`).getTime() / 86400000);
+  const [verse, ref] = VERSES_OF_THE_DAY[n % VERSES_OF_THE_DAY.length];
+  text.textContent = `﴿ ${verse} ﴾`;
+  document.getElementById("verse-day-ref").textContent = ref;
+}
+
+// The top of the dashboard: one line about the day, and the four tiles
+// under the wird card. Everything here is a summary of numbers the stats in
+// حسابي already hold - kept in one place so the two never disagree.
+function renderDashboardSummary({ dueCount, masteredCount }) {
+  const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  const learning = Object.values(state.ayahs).filter((i) => i.learningStage === "learning").length;
+  set("dash-sub", dueCount > 0
+    ? `${dueCount} ${dueCount === 1 ? "آية تستحقّ" : "آيات تستحقّ"} المراجعة اليوم`
+    : learning > 0 ? "لا مراجعة مستحقّة الآن — تابع حفظك الجديد" : "لا مراجعة مستحقّة الآن");
+  set("dash-due", String(dueCount));
+  const today = todayISO();
+  const dueSurahs = [...new Set(Object.values(state.ayahs)
+    .filter((i) => i.learningStage === "srs" && i.due <= today)
+    .sort((x, y) => x.surah - y.surah)
+    .map((i) => (i.surahName || `سورة ${i.surah}`).replace(/^سُورَةُ\s*/, "")))];
+  set("dash-due-sub", dueCount > 0 ? dueSurahs.slice(0, 2).join(" · ") : "لا شيء الآن");
+  set("dash-streak", String(computeStreak()));
+  set("dash-mastered", String(masteredCount));
+  renderVerseOfTheDay();
+  const p = state.learningPointer;
+  const meta = p && (surahListCache || []).find((x) => x.number === p.surah);
+  set("dash-learn-sub", p ? `${meta ? meta.name : `سورة ${p.surah}`} · الآية ${p.ayah}` : "");
+  const dueTile = document.getElementById("dash-due");
+  if (dueTile) dueTile.classList.toggle("zero", dueCount === 0);
+}
+
+// «اقرأ وردك» on the dashboard: how much of today's reading is done, where
+// the next one starts, and the button that opens it there. The numbers are
+// the wird card's own (renderWirdCard passes them in).
+function renderWirdQuick({ counts, open, target, todayCount, pct }) {
+  const ring = document.getElementById("wird-quick-ring");
+  if (!ring) return;
+  ring.style.background = `conic-gradient(var(--primary) ${pct}%, var(--border) ${pct}%)`;
+  const pages = state.wirdTargetType === "pages";
+  const unit = pages ? "صفحات" : "آيات";
+  document.getElementById("wird-quick-count").textContent = open ? String(todayCount) : `${todayCount}/${target}`;
+  document.getElementById("wird-quick-unit").textContent = unit;
+  const left = Math.max(0, target - todayCount);
+  const leftText = open
+    ? (todayCount > 0 ? "قرأت اليوم — اقرأ ما شئت" : "بلا عدد مطلوب — اقرأ ما تيسّر")
+    : left === 0 ? "أتممت ورد اليوم، بارك الله فيك"
+    : `بقي ${left} ${pages ? (left === 1 ? "صفحة" : "صفحات") : (left === 1 ? "آية" : "آيات")}`;
+  let fromText = "";
+  if (mushafInputMode === "page") {
+    const pg = document.getElementById("mushaf-page-input").value;
+    if (pg) fromText = `تكمل من الصفحة ${pg}`;
+  } else {
+    const ptr = state.mushafPointer;
+    const surah = selectedMushafSurah || (ptr && ptr.surah);
+    const meta = surah && (surahListCache || []).find((x) => x.number === surah);
+    const ayah = Number(document.getElementById("mushaf-from").value) || (ptr && ptr.ayah) || 1;
+    if (meta) fromText = `تكمل من <b>${meta.name.replace(/^سُورَةُ\s*/, "")}، الآية ${ayah}</b>`;
+  }
+  document.getElementById("wird-quick-left").innerHTML = [leftText, fromText].filter(Boolean).join(" · ");
+  const pledge = document.getElementById("wird-quick-pledge");
+  if (pledge) {
+    const plan = state.wirdPlan;
+    if (plan) {
+      const anchor = WIRD_ANCHORS.find((a) => a.id === plan.anchor) || WIRD_ANCHORS[0];
+      const when = plan.anchor === "custom" ? `الساعة ${plan.time}` : anchor.label;
+      pledge.textContent = `عهدك: ${when}${plan.place ? ` · ${plan.place}` : ""}${plan.notify ? " 🔔" : ""}`;
+    } else {
+      pledge.textContent = "حدّد عهدًا لوردك في «حسابي»";
+    }
+  }
+  const week = document.getElementById("wird-quick-week");
+  if (week) {
+    const today = todayISO();
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - ((start.getDay() - localFirstWeekday() + 7) % 7));
+    let html = "";
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(start);
+      d.setDate(start.getDate() + i);
+      const iso = isoOf(d);
+      const c = counts[iso] || 0;
+      const met = iso <= today && (open ? c > 0 : c >= target);
+      const cls = `${met ? " met" : ""}${iso === today ? " today" : ""}${iso > today ? " upcoming" : ""}`;
+      html += `<span class="wq-day${cls}" title="${WIRD_DAY_FULL[d.getDay()]}"><i></i>${WIRD_DAY_LETTER[d.getDay()]}</span>`;
+    }
+    week.innerHTML = html;
   }
 }
 
@@ -3016,6 +3133,7 @@ document.querySelectorAll(".mushaf-mode-btn").forEach((btn) => {
     document.querySelectorAll(".mushaf-mode-btn").forEach((b) => b.classList.toggle("active", b === btn));
     document.getElementById("mushaf-range-controls").classList.toggle("hidden", mushafInputMode !== "range");
     document.getElementById("mushaf-page-controls").classList.toggle("hidden", mushafInputMode !== "page");
+    renderWirdCard(); // the dashboard's «تكمل من» follows the choice
   });
 });
 
@@ -3096,7 +3214,7 @@ document.addEventListener("visibilitychange", () => {
 
 async function initMushafCard() {
   const loadBtn = document.getElementById("btn-mushaf-load");
-  loadBtn.innerHTML = iconLabel("book", "عرض للقراءة");
+  loadBtn.innerHTML = iconLabel("book", "اقرأ وردك الآن");
 
   const loadSurahs = async () => {
     const surahs = await fetchSurahList();
@@ -3352,6 +3470,7 @@ async function updateMushafDefaultRange(surahNumber = selectedMushafSurah) {
   } catch (e) {
     // leave whatever values are already there
   }
+  renderWirdCard();
 }
 
 // ---------- Fullscreen Mushaf reader ----------
@@ -3481,7 +3600,26 @@ function renderMushafReaderPage() {
     })
     .join(" ");
   document.getElementById("mushaf-reader-text").innerHTML = bodyHTML;
-  document.getElementById("mushaf-reader-page-label").textContent = `الصفحة ${mushafPageIndex + 1} من ${mushafPages.length}`;
+  // The bar over the page, as drawn: the surah, its juz and page number, and
+  // how far through today's pages this one is.
+  const firstAyah = page.ayahs[0] || {};
+  const surahTitle = document.getElementById("reader-surah-title");
+  if (surahTitle) surahTitle.textContent = surahDisplayName(firstAyah.surahNumberForReader).replace(/^سُورَةُ\s*/, "سورة ");
+  document.getElementById("mushaf-reader-page-label").textContent =
+    [(() => {
+      const juz = firstAyah.juz || (page.pageNumber && typeof MUSHAF_PAGE_JUZ !== "undefined" ? MUSHAF_PAGE_JUZ[page.pageNumber - 1] : null);
+      return juz ? `الجزء ${juz}` : "";
+    })(), page.pageNumber ? `الصفحة ${page.pageNumber}` : ""].filter(Boolean).join(" · ");
+  const pageNum = document.getElementById("reader-page-num");
+  if (pageNum) pageNum.textContent = page.pageNumber || "";
+  const pill = document.getElementById("reader-wird-pill");
+  if (pill) pill.textContent = wirdIsOpen() ? `صفحة ${mushafPageIndex + 1}` : `وِردك ${mushafPageIndex + 1} / ${mushafPages.length}`;
+  const progress = document.getElementById("reader-progress");
+  if (progress) {
+    const n = Math.min(mushafPages.length, 12);
+    const at = Math.min(n, Math.round(((mushafPageIndex + 1) / mushafPages.length) * n));
+    progress.innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i < at ? "on" : ""}"></i>`).join("");
+  }
   document.getElementById("mushaf-reader-body").scrollTop = 0;
   rememberMushafPage();
 
@@ -3492,17 +3630,13 @@ function renderMushafReaderPage() {
   // "previous" sits on the right (backward, toward where reading started)
   // and "next" on the left (forward, matching RTL reading direction) - the
   // chevrons point the same way their button sits relative to the other.
-  prevBtn.innerHTML = iconLabel("chevronRight", "الصفحة السابقة");
-  // An open reading never shows "أنهيت القراءة" on the forward button - there
-  // is always a next page - so finishing gets a button of its own, on every
-  // page, and the person stops at whichever one they please.
+  // «أنهيت القراءة» sits between the two page buttons on every page, as
+  // drawn: the person stops at whichever page they please, and only the
+  // pages actually opened are credited. On the last page of a set reading
+  // there is no page after it, so the forward button steps aside.
   const open = wirdIsOpen();
   const isLast = !open && mushafPageIndex === mushafPages.length - 1;
-  document.getElementById("btn-mushaf-reader-next").innerHTML = isLast
-    ? iconLabel("checkDone", "أنهيت القراءة")
-    : iconLabel("chevronLeft", "الصفحة التالية");
-  const doneBtn = document.getElementById("btn-mushaf-reader-done");
-  if (doneBtn) doneBtn.classList.toggle("hidden", !open);
+  document.getElementById("btn-mushaf-reader-next").classList.toggle("invisible", isLast);
 }
 
 // An open reading has no end to reach, so running out of loaded pages is not
@@ -3549,13 +3683,23 @@ async function goToNextMushafPage() {
     // only an explicit "نعم، أنهيت" here commits the whole session, so
     // reaching the last page while just browsing (or closing without
     // confirming) never silently counts as having read it.
-    showConfirmModal(
-      "إنهاء القراءة",
-      "هل أنهيت قراءة اليوم؟ سيُضاف ما قرأته إلى ورد اليوم.",
-      "نعم، أنهيت",
-      finishMushafReading
-    );
+    confirmFinishMushafReading();
   }
+}
+
+// The question at the end of a reading says exactly what will be counted:
+// the pages opened, and where the next reading will start.
+function confirmFinishMushafReading() {
+  const pages = [...mushafVisitedPages].filter(Boolean).sort((a, b) => a - b);
+  const n = pages.length;
+  let what = "سيُضاف ما قرأته إلى ورد اليوم.";
+  if (n) {
+    const span = n === 1 ? `صفحة ${pages[0]}` : `${n} ${n <= 10 ? "صفحات" : "صفحة"} (من ${pages[0]} إلى ${pages[n - 1]})`;
+    const next = pages[n - 1] < 604 ? `، وتبدأ المرة القادمة من صفحة ${pages[n - 1] + 1}` : "";
+    what = `سيُضاف ما قرأته — <b>${span}</b> — إلى ورد اليوم${next}.`;
+  }
+  showChoiceModal("أنهيتَ قراءة وردك؟", what, { label: "نعم، أنهيت", onPick: finishMushafReading }, null,
+    { cancelLabel: "ما زلتُ أقرأ", icon: "book" });
 }
 
 async function finishMushafReading() {
@@ -3619,12 +3763,7 @@ function rememberMushafPage() {
 }
 
 on("btn-mushaf-reader-next", "click", goToNextMushafPage);
-on("btn-mushaf-reader-done", "click", () => showConfirmModal(
-  "إنهاء القراءة",
-  "هل أنهيت قراءة اليوم؟ سيُضاف ما قرأته إلى ورد اليوم.",
-  "نعم، أنهيت",
-  finishMushafReading
-));
+on("btn-mushaf-reader-done", "click", confirmFinishMushafReading);
 on("btn-mushaf-reader-prev", "click", goToPrevMushafPage);
 on("btn-mushaf-reader-close", "click", closeMushafReader);
 
@@ -3696,7 +3835,7 @@ function initWirdCard() {
   function updateTypeUI() {
     const type = state.wirdTargetType || "ayahs";
     typeBtns.forEach((btn) => btn.classList.toggle("active", btn.dataset.type === type));
-    if (unitLabel) unitLabel.textContent = type === "pages" ? "صفحة/يوم" : "آية/يوم";
+    if (unitLabel) unitLabel.textContent = type === "pages" ? "صفحات" : "آيات";
     // A number to hit is the one thing an open wird does not have, so the
     // box that asks for it goes away rather than sitting there disabled.
     if (field) field.classList.toggle("hidden", type === "open");
@@ -3719,6 +3858,14 @@ function initWirdCard() {
       updateMushafDefaultRange();
     });
   });
+
+  // − and + either side of the number, as the design draws the target:
+  // each press is a change of the field, so it is saved and drawn the same
+  // way typing a number is.
+  document.querySelectorAll(".wird-step").forEach((b) => b.addEventListener("click", () => {
+    input.value = Math.max(1, Math.min(604, (Number(input.value) || 0) + Number(b.dataset.step)));
+    input.dispatchEvent(new Event("change"));
+  }));
 
   input.addEventListener("change", () => {
     state.wirdTarget = Math.max(1, Math.min(604, Number(input.value) || 5));
@@ -3778,29 +3925,23 @@ function buildPlanItemRow(item, today) {
 }
 
 function renderChallengeCard() {
-  const card = document.getElementById("challenge-card");
+  // A tile on the dashboard: its title stays, the line under it says where
+  // today's challenge stands.
   const desc = document.getElementById("challenge-desc");
   const btn = document.getElementById("btn-start-challenge");
+  if (!desc || !btn) return;
   const masteredCount = Object.values(state.ayahs).filter((i) => i.learningStage === "srs").length;
   const doneToday = state.dailyChallenge.date === todayISO();
-
+  btn.classList.toggle("done", doneToday);
   if (masteredCount === 0) {
-    card.classList.remove("done");
-    desc.textContent = "احفظ آية واحدة على الأقل لتفعيل تحدي التعاهد اليومي المفاجئ.";
+    desc.textContent = "احفظ آية أولًا";
     btn.disabled = true;
-    btn.textContent = "احفظ آية أولًا";
     return;
   }
   btn.disabled = false;
-  if (doneToday) {
-    card.classList.add("done");
-    desc.textContent = `أنجزت تحدي اليوم بنتيجة ${state.dailyChallenge.score}/${state.dailyChallenge.total} 🎉 عد غدًا لتحدٍ جديد.`;
-    btn.textContent = "⚡ أعد التحدي";
-  } else {
-    card.classList.remove("done");
-    desc.textContent = 'اختبر نفسك بآيات عشوائية مما حفظت — «تعاهدوا هذا القرآن فوالذي نفسي بيده لهو أشد تفلتًا من الإبل في عقلها».';
-    btn.textContent = "⚡ ابدأ التحدي";
-  }
+  desc.textContent = doneToday
+    ? `أنجزته: ${state.dailyChallenge.score}/${state.dailyChallenge.total} 🎉 أعِده`
+    : "آيات عشوائية مما حفظت";
 }
 
 async function renderSurahProgress() {
@@ -3859,11 +4000,32 @@ on("btn-quick-wird", "click", () => {
       retryFailedInits();
       return;
     }
-    document.querySelector(".mushaf-card").scrollIntoView({ behavior: "smooth", block: "center" });
+    showMushafCard();
     return;
   }
   openTodaysWirdReading();
 });
+
+// The reading card - where, and how much - is in حسابي.
+function showMushafCard() {
+  switchTab("account");
+  setTimeout(() => {
+    const card = document.querySelector(".mushaf-card");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, 120);
+}
+on("btn-wird-elsewhere", "click", showMushafCard);
+on("btn-dash-recite", "click", () => openReciteSession());
+on("btn-account-settings", "click", () => openOverlay("settings"));
+// «بياناتك» opens the settings with its own drawer already unfolded.
+on("btn-account-data", "click", () => {
+  openOverlay("settings");
+  const group = document.getElementById("backup-group-value");
+  const details = group && group.closest("details");
+  if (details) { details.open = true; setTimeout(() => details.scrollIntoView({ block: "start", behavior: "smooth" }), 250); }
+});
+on("mushaf-page-input", "input", () => renderWirdCard());
+on("mushaf-from", "input", () => renderWirdCard());
 
 // ---------- Browse / Add (manual, advanced) ----------
 
@@ -4502,6 +4664,12 @@ function openVoiceModal(correctText, onSuccess, { continueOnLowAccuracy = false,
   resetVoiceModal();
   const live = document.getElementById("voice-live");
   if (live) live.classList.add("hidden");
+  // Under the title: which ayah this is, as the sheet is drawn.
+  const refEl = document.getElementById("voice-modal-ref");
+  if (refEl) {
+    const k = voiceModalRef || (ref && ref.surah ? { surah: +ref.surah, ayah: +ref.ayah } : null);
+    refEl.textContent = k && k.surah ? `${surahDisplayName(k.surah).replace(/^سُورَةُ\s*/, "سورة ")} · الآية ${k.ayah}` : "";
+  }
   document.getElementById("voice-modal-overlay").classList.remove("modal-closed");
 }
 
@@ -4894,15 +5062,15 @@ function renderVoiceEngineNote() {
   const note = document.getElementById("voice-engine-note");
   if (!note) return;
   if (voiceEngine() !== "model") {
-    note.textContent = "محرّك الإملاء في متصفّحك، على خوادم Google: يحتاج اتصالًا، ولم يُصنع للتلاوة.";
+    note.textContent = "محرّك المتصفّح · على خوادم Google · يحتاج اتصالًا";
     return;
   }
   const s = quranModel.state;
   note.textContent =
-    s === "ready" ? "✓ جاهز — نموذجٌ مدرَّب على التلاوة يعمل على هاتفك، والصوت لا يغادره. يعمل دون اتصال."
-    : s === "loading" ? `يُنزَّل… ${Math.round(quranModel.progress * 100)}٪ (نحو ٢٢ ميغابايت، مرّةً واحدة)`
-    : s === "failed" ? "تعذّر تنزيله الآن — يُسمَّع بمحرّك المتصفّح حتى يتوفّر. اختره مرّة أخرى للمحاولة."
-    : "يُنزَّل مرّةً واحدة (نحو ٢٢ ميغابايت) حين تبدأ أوّل تسميع، ثمّ يعمل على هاتفك دون اتصال.";
+    s === "ready" ? "✓ جاهز · على هاتفك · دون اتصال"
+    : s === "loading" ? `يُنزَّل… ${Math.round(quranModel.progress * 100)}٪ (٢٢ ميغابايت، مرّةً واحدة)`
+    : s === "failed" ? "تعذّر تنزيله — يُسمَّع بالمتصفّح حتى يتوفّر"
+    : "يُنزَّل مرّةً (٢٢ ميغابايت) عند أوّل تسميع";
 }
 
 // Chosen in an earlier visit: started quietly once the app has settled, so
@@ -5069,11 +5237,11 @@ function renderHarakatField() {
   if (!note) return;
   const s = harakatModel.state;
   note.textContent = !harakatOn()
-    ? "يسمع نطقك نفسه، لا ما كتبه التعرّف: حرفٌ أُبدل أو حُذف، شدّةٌ تُركت، حركةٌ تغيّرت أو سقطت، مدٌّ قُصر. على الجهاز وحده، ولا يغيّر الدرجة."
-    : s === "ready" ? "✓ جاهز — يسمع الحروف والحركات على هاتفك وأنت تقرأ. لا يغيّر الدرجة."
-    : s === "loading" ? `يُنزَّل… ${Math.round(harakatModel.progress * 100)}٪ (نحو ٢٣ ميغابايت، مرّةً واحدة)`
-    : s === "failed" ? "تعذّر تنزيله الآن. أعد تفعيله للمحاولة."
-    : "يُنزَّل مرّةً واحدة (نحو ٢٣ ميغابايت) عند أوّل تسميع.";
+    ? "الحروف والحركات · تجريبي"
+    : s === "ready" ? "الحروف والحركات · تجريبي · ✓ جاهز"
+    : s === "loading" ? `يُنزَّل… ${Math.round(harakatModel.progress * 100)}٪ (٢٣ ميغابايت، مرّةً واحدة)`
+    : s === "failed" ? "تعذّر تنزيله — أعد تفعيله للمحاولة"
+    : "الحروف والحركات · تجريبي · يُنزَّل عند أوّل تسميع";
 }
 function preloadHarakatModel() {
   if (state.harakatCheck !== true || !harakatChosen()) return;
@@ -7071,15 +7239,17 @@ on("info-modal-overlay", "click", (e) => {
 
 // A lightweight confirm dialog reusing the same modal shell instead of the
 // browser's native confirm(), so it matches the app's own visual style.
-function showConfirmModal(title, message, confirmLabel, onConfirm) {
-  showChoiceModal(title, message, { label: confirmLabel, onPick: onConfirm });
+function showConfirmModal(title, message, confirmLabel, onConfirm, opts) {
+  showChoiceModal(title, message, { label: confirmLabel, onPick: onConfirm }, null, opts);
 }
 
 // Two answers and a way back, where a yes/no will not do: "save and leave"
 // and "leave without saving" are both leaving, and neither of them is the
 // cancel. The third button only appears when there is a second answer.
-function showChoiceModal(title, message, primary, alt) {
+function showChoiceModal(title, message, primary, alt, { cancelLabel = "إلغاء", icon = "check" } = {}) {
   document.getElementById("info-modal-title").textContent = title;
+  document.getElementById("info-modal-cancel").textContent = cancelLabel;
+  document.querySelector(".info-modal").dataset.icon = icon;
   document.getElementById("info-modal-body").innerHTML = `<p>${message}</p>`;
   document.getElementById("info-modal-actions").classList.remove("hidden");
   const confirmBtn = document.getElementById("info-modal-confirm");
@@ -7789,7 +7959,7 @@ async function renderStorageStatus() {
     const days = daysSinceISO(state.lastBackupOn);
     value.textContent = days === null ? "⚠️ بلا نسخة احتياطية"
       : days > BACKUP_NUDGE_AFTER_DAYS ? `⚠️ آخر نسخة منذ ${days} يومًا`
-      : "نسخة احتياطية · دون إنترنت";
+      : "دون إنترنت";
   }
 }
 
@@ -9174,7 +9344,14 @@ async function loadMissingRecitePages() {
 function updateRecitePosition() {
   const cur = reciteFlat[recitePointer];
   const done = cur ? cur.ai : recitePlan.length;
-  document.getElementById("recite-position").textContent = `${Math.min(done + 1, recitePlan.length)} / ${recitePlan.length}`;
+  // As drawn: the surah and the ayah being recited, and where that is in
+  // the whole of what was chosen.
+  const at = recitePlan[Math.min(done, recitePlan.length - 1)] || {};
+  const name = at.surah ? surahDisplayName(at.surah).replace(/^سُورَةُ\s*/, "سورة ") : "";
+  const k = Math.min(done + 1, recitePlan.length);
+  document.getElementById("recite-position").textContent = name
+    ? `${name} · الآية ${at.ayah}${recitePlan.length > 1 ? ` · ${k} من ${recitePlan.length}` : ""}`
+    : `${k} / ${recitePlan.length}`;
 }
 
 function setReciteStatus(text) {
@@ -12457,6 +12634,40 @@ function renderCollectibleGrid({ gridId, items, ownedList, activeId, extraClass,
   });
 }
 
+// One press, the next look: through the themes already opened, in the
+// settings' own order. The default theme is two looks - light and dark - so
+// it counts twice, which also gives the button something to do before any
+// other theme has been bought.
+function themeCycleSteps() {
+  const steps = [{ theme: "default", scheme: "light" }, { theme: "default", scheme: "dark" }];
+  THEMES.forEach((t) => {
+    if (t.id !== "default" && state.unlockedThemes.includes(t.id)) steps.push({ theme: t.id, scheme: null });
+  });
+  return steps;
+}
+function currentThemeStep(steps) {
+  if (state.theme !== "default") return steps.findIndex((x) => x.theme === state.theme);
+  const dark = state.colorScheme === "dark" ||
+    (state.colorScheme !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  return dark ? 1 : 0;
+}
+function cycleTheme() {
+  const steps = themeCycleSteps();
+  const next = steps[(currentThemeStep(steps) + 1) % steps.length];
+  state.theme = next.theme;
+  if (next.scheme) state.colorScheme = next.scheme;
+  applyTheme();
+  saveState();
+  renderThemeGrid();
+  const select = document.getElementById("color-scheme-select");
+  if (select && state.colorScheme) select.value = state.colorScheme;
+  syncSettingSegments();
+  syncSettingsSummaries();
+  const t = THEMES.find((x) => x.id === next.theme);
+  const name = next.theme === "default" ? `${t.name} · ${next.scheme === "dark" ? "داكن" : "فاتح"}` : t.name;
+  showToast(`🎨 ${name}`);
+}
+
 function renderThemeGrid() {
   renderCollectibleGrid({
     gridId: "theme-grid",
@@ -12540,6 +12751,36 @@ function syncSettingsSummaries() {
   put("group-drill-value", `${vary} · ${cap}${voiceEngine() === "model" ? " · نموذج التلاوة" : ""}`);
 }
 
+// The pill switches in the settings sheet (الوضع، خط الآيات، الأرقام، نموذج
+// التلاوة) are another face of the selects beside them: a press sets the
+// select and fires its own change, so everything a choice does still
+// happens in one place, and the pills follow the select back.
+function syncSettingSegments() {
+  document.querySelectorAll(".set-seg").forEach((seg) => {
+    const select = document.getElementById(seg.dataset.for);
+    if (!select) return;
+    seg.querySelectorAll("button").forEach((b) => {
+      const opt = select.querySelector(`option[value="${b.dataset.value}"]`);
+      b.classList.toggle("active", select.value === b.dataset.value);
+      b.disabled = !!(opt && opt.disabled);
+    });
+  });
+}
+function setupSettingSegments() {
+  document.querySelectorAll(".set-seg").forEach((seg) => {
+    const select = document.getElementById(seg.dataset.for);
+    if (!select) return;
+    seg.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      if (select.value === b.dataset.value) return;
+      select.value = b.dataset.value;
+      select.dispatchEvent(new Event("change"));
+      syncSettingSegments();
+    }));
+    select.addEventListener("change", syncSettingSegments);
+  });
+  syncSettingSegments();
+}
+
 function initSettingsPanel() {
   const overlay = document.getElementById("settings-overlay");
   const fontSizeSelect = document.getElementById("font-size-select");
@@ -12577,6 +12818,7 @@ function initSettingsPanel() {
   renderBackgroundGrid();
   renderPointsDisplay();
   syncSettingsSummaries();
+  setupSettingSegments();
 
   document.getElementById("btn-settings").addEventListener("click", () => openOverlay("settings"));
   document.getElementById("btn-settings-close").addEventListener("click", () => closeOverlay("settings"));
@@ -12651,6 +12893,8 @@ function initSettingsPanel() {
   });
 
   document.getElementById("btn-settings-floating").addEventListener("click", () => openOverlay("settings"));
+  on("btn-theme-cycle", "click", cycleTheme);
+  on("btn-theme-floating", "click", cycleTheme);
   setupFloatingSettingsButton();
   setupModalScrollLock();
 
@@ -12706,6 +12950,8 @@ function setupFloatingSettingsButton() {
     // put rather than moving around (the reader header reserves room for
     // it - see .mushaf-reader-header).
     fab.classList.toggle("visible", !blocked && (readerOpen || !headerVisible));
+    const themeFab = document.getElementById("btn-theme-floating");
+    if (themeFab) themeFab.classList.toggle("visible", !blocked && (readerOpen || !headerVisible));
   }
 
   // The observer is only a trigger - it fires exactly when the header
