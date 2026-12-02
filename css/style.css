@@ -7141,3 +7141,19 @@ body:has(#mushaf-reader-overlay:not(.modal-closed)) .theme-fab { left: 64px; }
   bottom: 150px;
   height: min(calc(100% - 150px), calc(100vw * 1.2));
 }
+
+/* No scrollbar anywhere: pages, sheets, the reader, the ayah's frame. Each
+   still scrolls by finger, wheel and keys; only the drawn bar is gone. */
+html { scrollbar-gutter: auto; }
+*, *::before, *::after { scrollbar-width: none; }
+::-webkit-scrollbar { width: 0 !important; height: 0 !important; display: none; background: transparent; }
+
+/* Under the ayah while learning: no bar of words revealed. */
+#tab-learn .ayah-word-progress { display: none !important; }
+
+/* The bottom bar's icons larger and drawn heavier. */
+@media (max-width: 820px) {
+  .tabs .tab-icon { width: 54px; height: 34px; border-radius: 17px; }
+  .tabs .tab-icon svg { width: 25px; height: 25px; stroke-width: 2.2; }
+}
+.tab-icon svg { stroke-width: 2.1; }
