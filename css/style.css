@@ -6864,3 +6864,13 @@ body:has(#mushaf-reader-overlay:not(.modal-closed)) .theme-fab { left: 64px; }
 :root[data-theme="embroidered"] .panel::before,
 :root[data-theme="embroidered"] .panel::after { content: none; display: none; }
 #tab-learn .ayah-word-progress { bottom: 18px; left: 40px; right: 40px; height: 3px; border-radius: 2px; overflow: hidden; }
+/* ابدأ الحفظ: the player's buttons are icons only - the repeat shows it is
+   on by its fill alone. */
+#tab-learn #learn-audio-controls-repeat::after,
+#tab-learn #learn-audio-controls-stop::after,
+#tab-learn #learn-audio-controls-repeat.active::after { content: none; }
+#tab-learn #learn-audio-controls-repeat, #tab-learn #learn-audio-controls-stop {
+  width: 48px;
+  padding: 0;
+  justify-content: center;
+}
