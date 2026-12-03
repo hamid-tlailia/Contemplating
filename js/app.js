@@ -3882,6 +3882,8 @@ on("btn-mushaf-reader-close", "click", closeMushafReader);
   }, { passive: true });
 
   document.addEventListener("touchend", (e) => {
+    // The page follows the finger instead, where js/fx.js runs it.
+    if (document.documentElement.classList.contains("fx-swipe")) { startX = null; return; }
     if (startX === null || startedOn || overlayOpen()) { startX = null; return; }
     const t = e.changedTouches[0];
     const dx = t.clientX - startX;
