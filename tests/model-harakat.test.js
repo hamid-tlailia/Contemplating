@@ -78,7 +78,7 @@ const cases = {
   },
 };
 
-cases["«سمِّع على الصفحة»: الحركات تُفحص آيةً آية، والحركة المُبدلة تُعلَّم في موضعها وتُذكر في الملخّص"] = async () => {
+cases["«سمِّع على الصفحة»: الحركات تُفحص آيةً آية، والحركة المُبدلة تُعلَّم وتُذكر، والحرف المُبدل يُوقف القراءة عند آيته"] = async () => {
   const wav = reciterWav("rifai-fatiha", "Hani_Rifai_192kbps", [1, 2, 3, 4, 5, 6, 7].map((n) => [1, n]), 0.9);
   if (!wav) return { pass: true, info: "تُخطّى: لا ffmpeg" };
   const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}%noloop`] });
@@ -105,26 +105,35 @@ cases["«سمِّع على الصفحة»: الحركات تُفحص آيةً آ
       document.getElementById("btn-recite-mic").click();
       // The correcting line, as the page is recited.
       const live = new Set(), shownAt = new Map();
+      // The changed ص is a clear error (a letter for another): the page goes
+      // back to the start of its ayah and holds there - the rest of the file
+      // is refused - while the vowel is only pointed out. Ended by hand once
+      // the file has played.
+      let hold = null, alert = "";
       for (let t = 0; t < 1400 && document.getElementById("recite-summary").classList.contains("hidden"); t++) {
         await wait(50);
         const fx = document.getElementById("recite-fix");
         if (fx && !fx.classList.contains("hidden")) live.add(fx.textContent);
         for (const h of reciteHarakat) if (h.sure && !shownAt.has(h) && t0 != null) shownAt.set(h, (performance.now() - t0) / 1000);
+        if (reciteHold) { hold = reciteHold.ai; alert = document.getElementById("recite-alert").textContent; }
+        if (reciteHold && t0 != null && performance.now() - t0 > 40000) { finishRecitePage(); break; }
       }
       const delays = [...shownAt].map(([h, at]) => h.clip ? +(at - (h.at + (h.clip.t1 - h.clip.t0))).toFixed(2) : null).filter((x) => x != null);
       for (let t = 0; t < 30 && !document.querySelector(".recite-harakat-list"); t++) await wait(500);
       const marked = [...document.querySelectorAll(".recite-slot.recite-harakat")].map((el) => reciteFlat[reciteSlotEls.indexOf(el)].w);
-      return { done: !document.getElementById("recite-summary").classList.contains("hidden"), stumbles: reciteStumbles.size, checked: reciteChecked === reciteFlat.length ? 7 : reciteChecked, marked, live: [...live],
+      return { hold, alert, done: !document.getElementById("recite-summary").classList.contains("hidden"), stumbles: reciteStumbles.size, checked: reciteChecked === reciteFlat.length ? 7 : reciteChecked, marked, live: [...live],
         verified: reciteVerified.size, total: reciteFlat.length, delays,
         save: (() => { const b = document.querySelector("#recite-summary .save-recording"); return b ? reciteLastRecording.samples.length / 16000 : 0; })(),
-        want: [quranWords(state.ayahs["1:2"].text)[0], quranWords(state.ayahs["1:6"].text)[1]],
+        want: [quranWords(state.ayahs["1:2"].text)[0]],
         summary: (document.querySelector(".recite-harakat-list") || {}).textContent || "" };
     });
     const liveText = r.live.join(" | ");
     // Checked breath by breath, every word; the words said right verified (green).
-    return { pass: r.done && r.save > 20 && !r.stumbles && r.checked === 7 && r.verified >= r.total - 8 && JSON.stringify(r.marked) === JSON.stringify(r.want) && /مفتوحةً/.test(r.summary) &&
-        /الصاد «ص» مكان الزاي «ز»/.test(r.summary) && /ٱلْحَمْدُ/.test(liveText) && /الصاد/.test(liveText) && !errs.length,
-      info: `انتهت ${r.done} · تعثّر ${r.stumbles} · فُحص ${r.checked === 7 ? "كلّ الكلمات" : r.checked} · تحقّقت ${r.verified}/${r.total} · تسجيلٌ يُحفظ ${r.save.toFixed(0)} ث · التنبيه بعد نهاية الكلمة بـ ${JSON.stringify(r.delays)} ث · مُعلَّم ${JSON.stringify(r.marked)} · «${r.summary.replace(/\s+/g, " ").slice(0, 160)}» · في حينه: «${liveText.slice(0, 160)}»${errs.length ? " · " + errs : ""}` };
+    // Held at ayah 6 (index 5), what came before it checked and verified.
+    return { pass: r.done && r.hold === 5 && /أعِد الآية 6/.test(r.alert) && /الصاد/.test(r.alert) && r.save > 20 && !r.stumbles && r.verified >= 13 &&
+        JSON.stringify(r.marked) === JSON.stringify(r.want) && /مفتوحةً/.test(r.summary) &&
+        /الصاد «ص» مكان الزاي «ز»/.test(r.summary) && /لم يُصحَّح/.test(r.summary) && /ٱلْحَمْدُ/.test(liveText) && !errs.length,
+      info: `أُوقفت عند ${r.hold == null ? "—" : `الآية ${r.hold + 1}`} · انتهت ${r.done} · تعثّر ${r.stumbles} · فُحص ${r.checked === 7 ? "كلّ الكلمات" : r.checked} · تحقّقت ${r.verified}/${r.total} · تسجيلٌ يُحفظ ${r.save.toFixed(0)} ث · التنبيه بعد نهاية الكلمة بـ ${JSON.stringify(r.delays)} ث · مُعلَّم ${JSON.stringify(r.marked)} · «${r.summary.replace(/\s+/g, " ").slice(0, 160)}» · في حينه: «${liveText.slice(0, 160)}»${errs.length ? " · " + errs : ""}` };
   } finally { await browser.close(); }
 };
 

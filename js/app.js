@@ -10634,8 +10634,13 @@ function reciteHoldAyah(ai, { flags = [], missed = [] }) {
 // known that the reciter stopped there: said joined (وصل), the last letter
 // of one and the first of the next are not said as read alone, and that is
 // no error (see pruneWaslFlags). Once a stop is known there, it holds.
+// The ض said as ظ (or the ظ as ض): pointed out, never held for - the ض is
+// the hardest letter for one who has not learned it.
+function lahnDadZa(h) {
+  return (h.kind === "letter" || h.kind === "letterFar") && ((h.want === "ض" && h.heard === "ظ") || (h.want === "ظ" && h.heard === "ض"));
+}
 function reciteHoldable(h) {
-  if (!(h.sure && LAHN_JALIY.has(h.kind))) return false;
+  if (!(h.sure && LAHN_JALIY.has(h.kind)) || lahnDadZa(h)) return false;
   const a = recitePlan[h.ai];
   const word = (a && a.words[h.word]) || "";
   const s = reciteAyahStart[h.ai], e = reciteAyahEnd(h.ai);
@@ -11030,7 +11035,8 @@ function harakatNoteBody(f) {
       // since which of the two it was is more than the audio can tell.
       const said = f.heard2 ? `${LETTER_NAME[f.heard] || ""} «${f.heard}» أو ${LETTER_NAME[f.heard2] || ""} «${f.heard2}»`
         : `${LETTER_NAME[f.heard] || ""} «${f.heard}»`;
-      return `قرأتَ ${said} مكان ${LETTER_NAME[f.want] || ""} «${f.want}»`;
+      const dad = f.want === "ض" && f.heard === "ظ" ? " — الضاد تخرج من حافّة اللسان مع ما يليها من الأضراس، لا من طرفه كالظاء" : "";
+      return `قرأتَ ${said} مكان ${LETTER_NAME[f.want] || ""} «${f.want}»${dad}`;
     }
     case "del": return `حذفتَ ${name} «${L}»`;
     case "shadda": return `لم تُشدِّد ${name}: «${L}ّ» قرأتَها «${L}»`;

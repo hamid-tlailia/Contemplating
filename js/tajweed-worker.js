@@ -58,6 +58,10 @@ const DROP_MARGIN = 3;
 const HEARD_TIE = 3;
 // Letters said in place of a letter that sound alike there: named together.
 const SOUND_ALIKE = { "ص": ["ز", "ظ"] };
+// The ض said as ظ: the slip of most who have not learned the ض, and one the
+// model hears less surely than other letters (correct readings sit from -9
+// to -36 here: 1:7, five reciters and a learner). Named from a lower score.
+const DAD_AS_ZA = { sure: 5, maybe: 2.5 };
 // A letter weak in itself (ه, ء) can sound left out when it was said: it
 // takes far more to call it so.
 const WEAK_DEL = { sure: 20, maybe: 12 };
@@ -368,8 +372,9 @@ function check({ lp, T, V, rowTime, loud, band }, script, words, ends, judge, op
     // on: none of the new checks are made there.
     const guard = stop.has(w) && lastVowel > s ? lastVowel - 1 : Infinity;
     const site = (kind, p, llr, extra) => {
-      if (allSites) allSites.push({ kind, word: w, pos: p + offset, llr: Math.round(llr * 10) / 10, letter: script[p] });
-      const base = kind === "del" && (script[p] === "ه" || script[p] === "ء") ? WEAK_DEL : TAU[kind];
+      if (allSites) allSites.push({ kind, word: w, pos: p + offset, llr: Math.round(llr * 10) / 10, letter: script[p], alts: extra && extra.alts });
+      const base = kind === "del" && (script[p] === "ه" || script[p] === "ء") ? WEAK_DEL
+        : kind === "letter" && extra && extra.want === "ض" && extra.heard === "ظ" ? DAD_AS_ZA : TAU[kind];
       const far = kind === "letterFar" && (boost.sure > 0) ? 4 : 0;
       const tau = { sure: base.sure + boost.sure + far, maybe: base.maybe + boost.maybe + far };
       if (!(llr > tau.maybe)) return;
