@@ -54,6 +54,9 @@ const TAU = {
   lengthen: { sure: 25, maybe: 15 },  // a short vowel drawn out long
 };
 const DROP_MARGIN = 3;
+// The pausal form (a tanween fatha as a long alif) has to fit this much
+// better than the joined one to be taken for a stop.
+const PAUSAL_MARGIN = 2;
 // Two letters this close (natural log-likelihood) are both named.
 const HEARD_TIE = 3;
 // Letters said in place of a letter that sound alike there: named together.
@@ -370,6 +373,20 @@ function check({ lp, T, V, rowTime, loud, band }, script, words, ends, judge, op
     // Where a stop changes the word's end (pausal form: the last vowel goes,
     // a tanween goes, ة is said ه), from the letter that carries the last vowel
     // on: none of the new checks are made there.
+    // Said in its pausal form, though the stop was too short to be heard as
+    // one: a tanween fatha said as a long alif («خَيرَا», where joined to the
+    // next word it is «خَيرَنِ») is the form of a stop and of nothing else -
+    // the reciter stopped there. Taken as a stop, its end is not judged as if
+    // it ran on (it was flagged «مددت الحركة»).
+    if (!stop.has(w)) {
+      const tail = /\u064Eن\u0650?$/.exec(script.slice(s, e));
+      if (tail) {
+        const nAt = s + tail.index + 1;
+        if (base === null) base = ctc(lp, V, t0, t1, local);
+        const d = alt((a) => a.splice(at(nAt), e - nAt, ID.get("ا"), ID.get("ا")));
+        if (d > PAUSAL_MARGIN) stop.add(w);
+      }
+    }
     const guard = stop.has(w) && lastVowel > s ? lastVowel - 1 : Infinity;
     const site = (kind, p, llr, extra) => {
       if (allSites) allSites.push({ kind, word: w, pos: p + offset, llr: Math.round(llr * 10) / 10, letter: script[p], alts: extra && extra.alts });

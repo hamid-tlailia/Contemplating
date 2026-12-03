@@ -8887,7 +8887,7 @@ function closeReciteSession() {
   reciteConditionSaid = false;
   reciteLastRecording = null;
   reciteWasl = new Map(); reciteWaslSaid = false; reciteWaslPruned = 0;
-  reciteHold = null; reciteHeldErrors = []; reciteGen++;
+  reciteHold = null; reciteHeldErrors = []; reciteGen++; reciteEndWaiting = false;
   clearReciteAlert();
   hideReciteFix();
 }
@@ -9060,7 +9060,7 @@ function startRecitePage(opts) {
   reciteConditionSaid = false;
   reciteLastRecording = null;
   reciteWasl = new Map(); reciteWaslSaid = false; reciteWaslPruned = 0;
-  reciteHold = null; reciteHeldErrors = []; reciteGen++;
+  reciteHold = null; reciteHeldErrors = []; reciteGen++; reciteEndWaiting = false;
   clearReciteAlert();
   hideReciteFix();
   reciteStream = newAlignStream({ textWords: textWordSet(reciteFlat.map((f) => f.w)) });
@@ -9985,8 +9985,10 @@ function placeRecitedWords(st, words, i) {
     const idx = st.pointer + ahead;
     const slot = st.flat[idx];
     if (!slot) break;
-    // Held at the end of an ayah that has to be read again: nothing past it.
-    if (st.gate != null && idx >= st.gate) { st.heldAt = idx; break; }
+    // Held at the end of an ayah that has to be read again: nothing past it,
+    // and the ayah read from where it starts - no leaping over its words to
+    // its end (a word the engine dropped, one place on, is let through).
+    if (st.gate != null && (idx >= st.gate || ahead > 1)) { st.heldAt = idx; break; }
     const step = reciteStep(st.flat, words, i, idx);
     if (!step) continue;
     const { span, used } = step;
@@ -10282,7 +10284,38 @@ function feedReciteSession(interimText) {
     reciteMidAt = performance.now();
     checkReciteBreath(null, true);
   }
-  if (recitePointer >= reciteFlat.length) finishRecitePage();
+  if (recitePointer >= reciteFlat.length) reciteReachedEnd();
+}
+
+// The page's last word said. Where clear errors hold the reader, the last
+// ayah is listened to before the page ends - an error in it holds him like
+// any other, and an ayah read again after a hold is heard right before the
+// result is shown (it ended at once, the hold still standing).
+let reciteEndWaiting = false;
+function reciteReachedEnd() {
+  if (reciteHold) return;                    // released later, and ended then
+  if (!reciteCanHold() || !harakatChosen()) { finishRecitePage(); return; }
+  if (reciteEndWaiting) return;
+  // The last word is written while it is still being said (a long madd:
+  // «ٱلضَّآلِّينَ», three seconds): it is listened to once the reciter has
+  // stopped - the breath's end (onphrase) - and not before. If no stop comes,
+  // the page ends after a while all the same.
+  reciteEndWaiting = true;
+  const mine = reciteGen;
+  setTimeout(() => { if (reciteEndWaiting && reciteGen === mine) reciteEndSettle(); }, 9000);
+}
+// The breath with the last word in it heard and listened to: ended, unless
+// that held the page.
+function reciteEndSettle() {
+  const t0 = performance.now();
+  const wait = () => {
+    if (!reciteEndWaiting) return;
+    if (reciteHold || recitePointer < reciteFlat.length) { reciteEndWaiting = false; return; }
+    if (reciteChecking.size && performance.now() - t0 < 6000) { setTimeout(wait, 150); return; }
+    reciteEndWaiting = false;
+    if (reciteListening && !reciteHold && recitePointer >= reciteFlat.length) finishRecitePage();
+  };
+  setTimeout(wait, 150);
 }
 
 // ── تنبيه ────────────────────────────────────────────────────────────────
@@ -10492,7 +10525,7 @@ function openReciteRecognition() {
   // A breath heard to its end: its words are listened to for their letters
   // and vowels.
   recognition.onextras = mine((x) => reciteCheckAdded(x.extras, x.base));
-  recognition.onphrase = mine((p) => { reciteHoldOnStumbles(); checkReciteBreath(p.to); });
+  recognition.onphrase = mine((p) => { reciteHoldOnStumbles(); checkReciteBreath(p.to); if (reciteEndWaiting) reciteEndSettle(); });
   // The model's words not yet settled: the next one is drawn as it is said.
   recognition.onhearing = mine((pending) => {
     const next = reciteFlat[recitePointer];
@@ -10776,6 +10809,7 @@ function reciteMaybeReleaseHold() {
   clearReciteAlert();
   // What was said of the next ayah while the page waited is heard again now.
   if (reciteRecognition && reciteRecognition.relisten) reciteRecognition.relisten();
+  if (recitePointer >= reciteFlat.length) setTimeout(reciteReachedEnd, 0);
   showToast("أحسنت، صحّحتَ الآية — تابِع", "success");
 }
 // «قراءتي صحيحة»: the page as it was before it went back, without the
