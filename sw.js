@@ -40,6 +40,7 @@ const SHELL = [
   "js/app.js",
   "manifest.json",
   "icons/icon-192.png",
+  "icons/badge-96.png",
   "icons/icon-512.png",
   // The interface font is part of the shell now: without it the app opens
   // offline in a fallback face, off-centre in every button.
