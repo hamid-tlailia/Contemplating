@@ -38,6 +38,8 @@ const SHELL = [
   "offline.html",
   "css/style.css",
   "js/app.js",
+  "js/vendor/motion-mini.js",
+  "js/motion-fx.js",
   "manifest.json",
   "icons/icon-192.png",
   "icons/badge-96.png",

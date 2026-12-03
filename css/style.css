@@ -7244,3 +7244,22 @@ html { scrollbar-gutter: auto; }
 .lp-done-sub { margin: 0; font-size: 15px; color: var(--muted); line-height: 1.7; }
 .lp-done-actions { display: flex; flex-direction: column; gap: 10px; width: 100%; margin-top: 10px; }
 .lp-done-actions .btn { height: 52px; font-size: 17px; }
+
+/* The last third: no lamp in the corner of each card - it sat on the first
+   line's end (a count, «حسب أقرب مراجعة») and read as part of the text.
+   The warm light at the card's top stays. */
+:root[data-theme="lastthird"] .panel,
+:root[data-theme="lastthird"] .stat-card,
+:root[data-theme="lastthird"] .challenge-card {
+  background-image: radial-gradient(ellipse 62% 48% at 16% 0%, rgba(255,198,116,0.12), rgba(255,198,116,0.04) 45%, transparent 78%);
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  background-size: auto;
+}
+
+/* With Motion running (js/motion-fx.js), a tab's cards and a sheet arrive by
+   it; the plain CSS entrances step aside so nothing moves twice. A swiped
+   tab keeps its own slide. */
+:root.motion-fx #tab-dashboard, :root.motion-fx #tab-learn, :root.motion-fx #tab-browse,
+:root.motion-fx #tab-review, :root.motion-fx #tab-account { animation: none; }
+:root.motion-fx .settings-panel, :root.motion-fx .voice-modal, :root.motion-fx .info-modal { transition: none; }
