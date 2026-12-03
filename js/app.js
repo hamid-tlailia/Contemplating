@@ -5451,6 +5451,11 @@ const QM_TICK = 350;
 // Measured (tests/model-sync.test.js, 180 words): at 0.3 s «وَمِن شَرِّ» was
 // written before it was said; at 0.4 s and above, nothing was.
 const QM_SETTLE = 0.45 * QM_RATE;
+// Quiet this long after speech, and the word said last is over: the window
+// is heard once more at once and every word in it written, the last one
+// too - it does not wait for the pause to be called a breath (QM_PAUSE) and
+// the phrase after it (QM_TAIL), a second and more after the word ended.
+const QM_SILENT_SETTLE = 0.3 * QM_RATE;
 // A word not yet settled is shown as being said only once this much of it
 // has been heard, and taken as heard to its end once the audio has run this
 // far past it. Neither is a timing of its letters: the model gives a word
@@ -5500,6 +5505,7 @@ class QuranModelRecognition {
     this._pendingStart = null;              // a breath begun, not yet long enough to be words
     this._realEnd = null;                   // where the last breath that was words was last heard
     this._winStart = 0;                     // where the live window may begin: the last breath
+    this._settle = false; this._settledAt = null;  // a window to hear again once the reciter has gone quiet
     this._decodedAt = -1;
     this._phrase = null;                    // a phrase ended by a breath, to decode once more whole
     this._rest = new Float32Array(0);
@@ -5600,7 +5606,13 @@ class QuranModelRecognition {
       }
       this._lastSpeech = this._heard;
       this._inSpeech = true;
-    } else if (this._inSpeech && this._heard - this._lastSpeech > QM_PAUSE) {
+    } else if (this._heard - this._lastSpeech >= QM_SILENT_SETTLE && this._settledAt !== this._lastSpeech &&
+               this._breath >= QM_MIN_BREATH && this._lastSpeech > this._winStart) {
+      this._settledAt = this._lastSpeech;
+      this._settle = true;
+      this._tick();
+    }
+    if (this._inSpeech && this._heard - this._lastSpeech > QM_PAUSE) {
       // A breath. The phrase it ends is decoded once more, whole: the last
       // window was taken while its final word was still being said, and the
       // next one will start after it.
@@ -5633,6 +5645,7 @@ class QuranModelRecognition {
     this._realEnd = null;
     this._breath = 0;
     this._text = "";
+    this._settle = false; this._settledAt = this._lastSpeech;
   }
 
   // The window heard once more, as it is now (what was refused while the
@@ -5656,13 +5669,20 @@ class QuranModelRecognition {
 
   _tick() {
     if (!this._running || this._decoding || this._speech < QM_MIN_SPEECH) return;
-    let samples, ended = false, phrase = null;
+    let samples, ended = false, phrase = null, settled = false;
     if (this._phrase && this._phrase.to != null) {
       // A phrase a breath has just ended comes first, and is never skipped.
       samples = this._since(this._phrase.from, this._phrase.to);
       phrase = { from: this._phrase.from, to: this._phrase.to };
       this._phrase = null;
       ended = true;
+    } else if (this._settle) {
+      // Quiet since the last word (QM_SILENT_SETTLE): the window as it is,
+      // every word in it taken - nothing in it is still being said.
+      this._settle = false;
+      this._decodedAt = this._heard;
+      samples = this._since(Math.max(this._winStart, this._heard - QM_WINDOW));
+      settled = true;
     } else {
       // Nothing new said since the last decode, or too little said yet since
       // the last breath to be words rather than the breath itself.
@@ -5681,12 +5701,12 @@ class QuranModelRecognition {
     this._decoding = quranModelDecode(samples, this._expected(), undefined, !ended)
       .then((r) => {
         if (!this._running || gen !== (this._gen || 0)) return;
-        this._send(qmHeardSoFar(r, n, ended), r.confidence, false);
+        this._send(qmHeardSoFar(r, n, ended || settled), r.confidence, false);
         if (this.onhearing) {
           // Only what the model itself wrote (a word the guide put in from
           // the ayah has no confidence of its own - it may not have been
           // said), and only once some of it has actually been heard.
-          const pending = ended || !r.words ? [] : r.words
+          const pending = ended || settled || !r.words ? [] : r.words
             .filter((w) => w.end > n - QM_SETTLE && w.conf != null && n - w.start >= QM_HEAR_MIN)
             .map((w) => ({ text: w.text, done: n - w.end >= QM_HEAR_DONE }));
           try { this.onhearing(pending); } catch (e) { /* its own */ }
@@ -5701,7 +5721,7 @@ class QuranModelRecognition {
         if (phrase && this.onphrase) { try { this.onphrase(phrase); } catch (e) { /* its own */ } }
       })
       .catch(() => {})
-      .finally(() => { this._decoding = null; if (this._phrase) this._tick(); });
+      .finally(() => { this._decoding = null; if (this._phrase || this._settle) this._tick(); });
   }
 
   // One result slot for the whole recitation: each window replaces the last,

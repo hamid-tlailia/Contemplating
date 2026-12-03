@@ -352,6 +352,19 @@ onmessage = async (e) => {
       const t0 = performance.now();
       const { bytes, cached } = await fetchModel();
       session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
+      // Run once on a moment of near-silence before saying it is ready: the
+      // first run of a session is the slow one (memory, kernels), and it is
+      // paid here, at load, not on the first words of the first recitation
+      // (the basmala, written late).
+      try {
+        const warm = new Float32Array(SR);
+        for (let i = 0; i < warm.length; i++) warm[i] = (Math.random() - 0.5) * 1e-3;
+        const { feats, frames } = fbank(warm);
+        await session.run({
+          x: new ort.Tensor("float32", feats, [1, frames, BINS]),
+          x_lens: new ort.Tensor("int64", BigInt64Array.from([BigInt(frames)]), [1]),
+        });
+      } catch (e) { /* only a warming */ }
       postMessage({ type: "ready", ms: Math.round(performance.now() - t0), cached, threads: ort.env.wasm.numThreads,
         inputs: session.inputNames, outputs: session.outputNames });
     } else if (msg.type === "decode") {
