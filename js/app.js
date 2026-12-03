@@ -10315,7 +10315,13 @@ function setReciteAlert(key, text, html = false) {
   el.classList.toggle("hidden", !text);
 }
 
-function clearReciteAlert() { setReciteAlert("", ""); }
+// Always takes it down - whatever the last key was (a reset that had already
+// cleared the key left a held page's alert standing over the next round).
+function clearReciteAlert() {
+  reciteAlertKey = "";
+  const el = document.getElementById("recite-alert");
+  if (el) { el.textContent = ""; el.classList.add("hidden"); el.classList.remove("recite-alert-hold"); }
+}
 
 // Where else on the page these words sit. A single word is worthless - half
 // the page shares its words - so it takes a run of at least two, and the
@@ -11056,8 +11062,8 @@ function pruneWaslFlags(final) {
 // The reciter's own voice on one word, from what the check listened to - to
 // hear for himself whether it was said the way it was flagged.
 let reciteClipCtx = null;
-function playLahnClip(clip) {
-  if (!clip || !clip.samples) return;
+function playLahnClip(clip, onEnd = null) {
+  if (!clip || !clip.samples) return null;
   try {
     reciteClipCtx = reciteClipCtx || new (window.AudioContext || window.webkitAudioContext)();
     const a = Math.max(0, Math.floor((clip.t0 - 0.25) * QM_RATE)), z = Math.min(clip.samples.length, Math.ceil((clip.t1 + 0.25) * QM_RATE));
@@ -11065,8 +11071,11 @@ function playLahnClip(clip) {
     const buf = reciteClipCtx.createBuffer(1, z - a, QM_RATE);
     buf.copyToChannel(clip.samples.subarray(a, z), 0);
     const src = reciteClipCtx.createBufferSource();
-    src.buffer = buf; src.connect(reciteClipCtx.destination); src.start();
-  } catch (e) { /* no audio output */ }
+    src.buffer = buf; src.connect(reciteClipCtx.destination);
+    if (onEnd) src.onended = onEnd;
+    src.start();
+    return src;
+  } catch (e) { return null; /* no audio output */ }
 }
 function fmtClock(t) { const m = Math.floor(t / 60), s = Math.floor(t % 60); return `${m}:${String(s).padStart(2, "0")}`; }
 
@@ -11546,7 +11555,7 @@ function lahnPracticeGroups() {
 function openLahnPractice(skippedItems) {
   const groups = lahnPracticeGroups();
   if (!groups.length) return;
-  lahnPractice = { groups, i: 0, skippedItems, audio: null, rec: null, busy: false, results: groups.map(() => null) };
+  lahnPractice = { groups, i: 0, skippedItems, play: null, rec: null, busy: false, done: false, results: groups.map(() => null) };
   const skippedBtn = document.getElementById("btn-lp-skipped");
   skippedBtn.classList.toggle("hidden", !(skippedItems && skippedItems().length));
   document.getElementById("lahn-practice").classList.remove("modal-closed");
@@ -11554,7 +11563,7 @@ function openLahnPractice(skippedItems) {
 }
 function closeLahnPractice() {
   const p = lahnPractice;
-  if (p) { if (p.rec) p.rec.stop(true); if (p.audio) p.audio.pause(); }
+  if (p) { if (p.rec) p.rec.stop(true); lahnPracticeStopPlay(p); }
   lahnPractice = null;
   document.getElementById("lahn-practice").classList.add("modal-closed");
   // What was read right shows so on the result.
@@ -11569,9 +11578,64 @@ function lahnPracticeSpan(g) {
   const to = Math.min(n, wi + 2);
   return { a, wi, from, to };
 }
+// Every word read right: said so, and what next - the page again, or out.
+function renderLahnPracticeDone() {
+  const p = lahnPractice;
+  document.getElementById("lp-count").textContent = "";
+  document.getElementById("lp-dots").innerHTML = "";
+  document.querySelector("#lahn-practice .lp-foot").classList.add("hidden");
+  const n = p.groups.length;
+  document.getElementById("lp-card").innerHTML = `
+    <span class="lp-done-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+    <h2 class="lp-done-title">لا أخطاء الآن</h2>
+    <p class="lp-done-sub">صحّحتَ ${n === 1 ? "الكلمة التي أخطأت فيها" : n === 2 ? "الكلمتين اللتين أخطأت فيهما" : `كلّ الكلمات التي أخطأت فيها (${n})`} — بارك الله فيك.</p>
+    <div class="lp-done-actions">
+      <button class="btn primary" id="btn-lp-again">أعِد التسميع</button>
+      <button class="btn" id="btn-lp-exit">خروج</button>
+    </div>`;
+  document.getElementById("btn-lp-again").addEventListener("click", () => { closeLahnPractice(); startRecitePage(); });
+  document.getElementById("btn-lp-exit").addEventListener("click", () => { closeLahnPractice(); closeReciteSession(); });
+}
+function lahnPracticeStopPlay(p) {
+  if (p && p.play) { try { p.play.stop(); } catch (e) { /* stopped */ } p.play = null; }
+}
+// «قراءتك» / «القارئ»: play, and the same button stops it; the reciter's
+// voice comes over the network, so it says it is loading until it plays.
+function lahnPracticeToggle(kind, a, clip) {
+  const p = lahnPractice;
+  if (!p) return;
+  const was = p.play && p.play.kind;
+  lahnPracticeStopPlay(p);
+  if (was === kind) { renderLahnPractice(); return; }
+  if (kind === "mine") {
+    const play = { kind, loading: false, stop: () => {} };
+    const src = playLahnClip(clip, () => { if (p.play === play) { p.play = null; renderLahnPractice(); } });
+    if (!src) return;
+    play.stop = () => { try { src.stop(); } catch (e) { /* ended */ } };
+    p.play = play;
+  } else {
+    if (!a.globalNumber) return;
+    const audio = new Audio(audioSrcFor(a.globalNumber));
+    const play = { kind, loading: true, stop: () => audio.pause() };
+    p.play = play;
+    const end = (failed) => {
+      if (p.play !== play) return;
+      p.play = null;
+      if (failed) showToast("تعذّر تشغيل صوت القارئ الآن");
+      renderLahnPractice();
+    };
+    audio.addEventListener("playing", () => { if (p.play === play) { play.loading = false; renderLahnPractice(); } });
+    audio.addEventListener("ended", () => end(false));
+    audio.addEventListener("error", () => end(true));
+    audio.play().catch(() => end(true));
+  }
+  renderLahnPractice();
+}
 function renderLahnPractice() {
   const p = lahnPractice;
   if (!p) return;
+  if (p.done) { renderLahnPracticeDone(); return; }
+  document.querySelector("#lahn-practice .lp-foot").classList.remove("hidden");
   const g = p.groups[p.i];
   const { a, wi, from, to } = lahnPracticeSpan(g);
   const word = a.words[wi];
@@ -11581,6 +11645,12 @@ function renderLahnPractice() {
   const clip = (g.find((e) => e.clip) || {}).clip;
   const sure = g.some((e) => e.sure);
   const MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>';
+  const STOP_SM = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg>';
+  const listenBtn = (kind, label) => {
+    const on = p.play && p.play.kind === kind;
+    const loading = on && p.play.loading;
+    return `<button class="lp-btn${on ? " on" : ""}" data-act="${kind}" aria-pressed="${on}">${loading ? '<span class="lp-spin" aria-hidden="true"></span>يُحمَّل…' : on ? `${STOP_SM}أوقف ${label}` : `${PLAY_SVG}${label}`}</button>`;
+  };
   const STOP = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>';
   document.getElementById("lp-count").textContent = `${p.i + 1} من ${p.groups.length}`;
   document.getElementById("lp-dots").innerHTML = p.groups.map((_, k) => `<i class="${k === p.i ? "on" : ""}${p.results[k] && p.results[k].ok ? " ok" : ""}"></i>`).join("");
@@ -11590,33 +11660,23 @@ function renderLahnPractice() {
     <div class="lp-phrase">${phrase}</div>
     <div class="lp-notes">${g.map((e) => `<p>${harakatNote(e, word)}</p>`).join("")}</div>
     <div class="lp-listen">
-      ${clip ? `<button class="lp-btn" data-act="mine">${PLAY_SVG}قراءتك</button>` : ""}
-      ${a.globalNumber ? `<button class="lp-btn" data-act="reciter">${PLAY_SVG}القارئ</button>` : ""}
+      ${clip ? listenBtn("mine", "قراءتك") : ""}
+      ${a.globalNumber ? listenBtn("reciter", "القارئ") : ""}
     </div>
     <button class="lp-mic${p.rec ? " live" : ""}" id="btn-lp-mic" aria-label="${p.rec ? "أنهِ" : "انطق الآن"}">${p.rec ? STOP : MIC}</button>
     <p class="lp-status ${res ? (res.ok ? "ok" : "bad") : ""}" id="lp-status">${p.busy ? "يُستمَع إلى نطقك…" : p.rec ? "تكلّم الآن…" : res ? res.text : "اضغط الميكروفون وانطق العبارة"}</p>`;
   const card = document.getElementById("lp-card");
-  card.querySelectorAll(".lp-btn").forEach((b) => b.addEventListener("click", () => {
-    if (b.dataset.act === "mine") playLahnClip(clip);
-    else lahnPracticePlayReciter(a);
-  }));
+  card.querySelectorAll(".lp-btn").forEach((b) => b.addEventListener("click", () => lahnPracticeToggle(b.dataset.act, a, clip)));
   document.getElementById("btn-lp-mic").addEventListener("click", lahnPracticeTry);
   document.getElementById("btn-lp-prev").disabled = p.i === 0;
   const next = document.getElementById("btn-lp-next");
   next.textContent = p.i === p.groups.length - 1 ? "إلى النتيجة" : "التالية";
 }
-function lahnPracticePlayReciter(a) {
-  const p = lahnPractice;
-  if (!p || !a.globalNumber) return;
-  if (p.audio) p.audio.pause();
-  p.audio = new Audio(audioSrcFor(a.globalNumber));
-  p.audio.play().catch(() => showToast("تعذّر تشغيل صوت القارئ الآن"));
-}
 async function lahnPracticeTry() {
   const p = lahnPractice;
   if (!p || p.busy) return;
   if (p.rec) { p.rec.stop(); return; }
-  if (p.audio) p.audio.pause();
+  lahnPracticeStopPlay(p);
   const at = p.i;
   let samples;
   try {
@@ -11654,6 +11714,10 @@ async function lahnPracticeTry() {
     }
   }
   renderLahnPractice();
+  // The last of them read right: a moment on the ✓, then the end of it.
+  if (p.results.every((x) => x && x.ok)) {
+    setTimeout(() => { if (lahnPractice === p && !p.done) { p.done = true; lahnPracticeStopPlay(p); renderLahnPractice(); } }, 1100);
+  }
 }
 // One utterance from the microphone: from the first sound to a short quiet
 // after it (or a few seconds at most), at the model's rate, with a little
@@ -11714,11 +11778,14 @@ function recordUtterance({ maxMs = 7000, quietMs = 900 } = {}) {
   return ctl;
 }
 on("btn-lp-close", "click", () => closeLahnPractice());
-on("btn-lp-prev", "click", () => { const p = lahnPractice; if (p && !p.rec && !p.busy && p.i > 0) { p.i--; renderLahnPractice(); } });
+on("btn-lp-prev", "click", () => { const p = lahnPractice; if (p && !p.rec && !p.busy && p.i > 0) { lahnPracticeStopPlay(p); p.i--; renderLahnPractice(); } });
 on("btn-lp-next", "click", () => {
   const p = lahnPractice;
   if (!p || p.rec || p.busy) return;
-  if (p.i < p.groups.length - 1) { p.i++; renderLahnPractice(); } else closeLahnPractice();
+  lahnPracticeStopPlay(p);
+  if (p.i < p.groups.length - 1) { p.i++; renderLahnPractice(); }
+  else if (p.results.every((x) => x && x.ok)) { p.done = true; renderLahnPractice(); }
+  else closeLahnPractice();
 });
 on("btn-lp-skipped", "click", () => {
   const p = lahnPractice;

@@ -7234,3 +7234,13 @@ html { scrollbar-gutter: auto; }
 .lp-nav .btn { flex: 1; height: 50px; }
 .lp-skipped { height: 46px; }
 .rs-err.practiced { background: color-mix(in srgb, var(--good, #2f8a5a) 8%, var(--surface)); }
+.lp-btn.on { background: color-mix(in srgb, var(--primary) 10%, var(--surface)); border-color: var(--primary); color: var(--primary); }
+.lp-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 25%, transparent); border-top-color: currentColor; animation: lp-spin .8s linear infinite; }
+@keyframes lp-spin { to { transform: rotate(360deg); } }
+.lp-done-mark { width: 84px; height: 84px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; margin-top: 8px;
+  background: var(--good, #2f8a5a); color: #fff; box-shadow: 0 0 0 8px color-mix(in srgb, var(--good, #2f8a5a) 16%, transparent); }
+.lp-done-mark svg { width: 42px; height: 42px; }
+.lp-done-title { margin: 6px 0 0; font-family: var(--head-font); font-size: 28px; font-weight: 800; color: var(--text); }
+.lp-done-sub { margin: 0; font-size: 15px; color: var(--muted); line-height: 1.7; }
+.lp-done-actions { display: flex; flex-direction: column; gap: 10px; width: 100%; margin-top: 10px; }
+.lp-done-actions .btn { height: 52px; font-size: 17px; }
