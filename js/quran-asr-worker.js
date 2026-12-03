@@ -149,12 +149,15 @@ function TOKENS_LIST() { return ["", "ء", "ا", "ب", "ت", "ث", "ج", "ح", "
 const isMark = (c) => { const o = c.codePointAt(0); return (o >= 0x064B && o <= 0x065F) || o === 0x0670 || (o >= 0x06D6 && o <= 0x06ED) || o === 0x0640 || o === 0x200F || o === 0x06DE || (o >= 0x0660 && o <= 0x0669); };
 // The ayah's words the way the model was taught to write them (its own label
 // rules, code/quran_asr/text.py): letters only, letter variants folded.
-function modelWords(text) {
+function modelWords(text, src = null) {
   const out = [];
+  let i = -1;
   for (const w of String(text || "").replace(/\u00a0/g, " ").split(/\s+/)) {
+    i++;
     let n = "";
     for (const c of w) { if (isMark(c)) continue; const f = FOLD[c] || c; if (TOKEN_OF.has(f) && f !== " " && f !== "") n += f; }
-    if ((n === "ا" || n === "ي") && out.length) out[out.length - 1] += n; else if (n) out.push(n);
+    if ((n === "ا" || n === "ي") && out.length) out[out.length - 1] += n;
+    else if (n) { out.push(n); if (src) src.push(i); }
   }
   return out;
 }
@@ -246,10 +249,10 @@ function differences(heard, ayah) {
     else if (i > 0 && D[i][j] === D[i - 1][j] + 1) { ops.unshift({ e: i - 1, h: -1 }); i--; }
     else { ops.unshift({ e: -1, h: j - 1 }); j--; }
   }
-  const runs = []; let run = null, before = -1;
+  const runs = []; let run = null, before = -1, beforeE = -1;
   for (const op of ops) {
-    if (op.same) { if (run) { run.next = op.h; runs.push(run); run = null; } before = op.h; continue; }
-    if (!run) run = { prev: before, next: -1, e: [], h: [] };
+    if (op.same) { if (run) { run.next = op.h; runs.push(run); run = null; } before = op.h; beforeE = op.e; continue; }
+    if (!run) run = { prev: before, prevE: beforeE, next: -1, e: [], h: [] };
     if (op.e >= 0) run.e.push(op.e);
     if (op.h >= 0) run.h.push(op.h);
   }
@@ -265,13 +268,23 @@ function differences(heard, ayah) {
 // of a fragment, ahead of the reciter. Only a word with heard words on both
 // sides is asked about then.
 function guided(lp, V, len, heard, ayahText, tau = GUIDE_TAU, edges = true) {
-  const ayah = modelWords(ayahText);
-  if (!ayah.length || !heard.length) return { words: heard, regions: [] };
-  const regions = [];
+  const src = [];
+  const ayah = modelWords(ayahText, src);
+  if (!ayah.length || !heard.length) return { words: heard, regions: [], extras: [] };
+  const regions = [], extras = [];
   const out = heard.map((w) => ({ ...w }));
   const replace = new Map();               // first heard index -> { through, words }
   for (const run of differences(heard, ayah)) {
-    if (!run.e.length) continue;           // only extra words: nothing of the ayah to ask about
+    if (!run.e.length) {
+      // Only extra words: nothing of the ayah to ask about - but said between
+      // two of its words, each heard as itself, they are words added (or a
+      // word said again): reported, with the word of the text they follow
+      // (by its place in the text as given), for the page to judge.
+      if (run.h.length && run.prev >= 0 && run.next >= 0 && run.prevE >= 0) {
+        extras.push({ after: src[run.prevE], words: run.h.map((k) => ({ text: heard[k].text, start: heard[k].start, end: heard[k].end, p: heard[k].p, n: heard[k].n })) });
+      }
+      continue;
+    }
     if (!run.h.length && (run.prev < 0 || run.next < 0)) continue; // ayah words outside what was heard
     if (!edges && (run.prev < 0 || run.next < 0)) continue;
     // Nothing heard right on either side: no place in the ayah to measure it
@@ -306,7 +319,7 @@ function guided(lp, V, len, heard, ayahText, tau = GUIDE_TAU, edges = true) {
     const after = replace.get(`after${k}`);
     if (after) after.words.forEach((w) => result.push({ text: w, start: after.start, end: after.end }));
   }
-  return { words: result, regions };
+  return { words: result, regions, extras };
 }
 
 async function fetchModel() {
@@ -380,8 +393,13 @@ onmessage = async (e) => {
       if (cur) words.push(cur);
       const raw = words.map((w) => w.text).join(" ");
       // Guided by the ayah when the app says which it is (frames still).
-      let final = words, regions = [];
-      if (msg.expected) ({ words: final, regions } = guided(lp.data, V, len, words, msg.expected, msg.tau == null ? GUIDE_TAU : msg.tau, !msg.live));
+      let final = words, regions = [], extras = [];
+      if (msg.expected) ({ words: final, regions, extras } = guided(lp.data, V, len, words, msg.expected, msg.tau == null ? GUIDE_TAU : msg.tau, !msg.live));
+      for (const ex of extras) for (const w of ex.words) {
+        w.start = Math.round(w.start * perFrame); w.end = Math.round(w.end * perFrame);
+        if (w.n) w.conf = Math.round((w.p / w.n) * 1000) / 1000;
+        delete w.p; delete w.n;
+      }
       // Each word's own confidence (the mean probability of its letters), where
       // it was written by the model rather than put in by the guide.
       for (const w of final) {
@@ -389,7 +407,7 @@ onmessage = async (e) => {
         if (w.n) w.conf = Math.round((w.p / w.n) * 1000) / 1000;
         delete w.p; delete w.n;
       }
-      postMessage({ type: "result", id: msg.id, text: final.map((w) => w.text).join(" "), raw, regions, words: final, frames,
+      postMessage({ type: "result", id: msg.id, text: final.map((w) => w.text).join(" "), raw, regions, extras, words: final, frames,
         confidence: letters ? sure / letters : 0,
         ms: { feat: Math.round(t1 - t0), infer: Math.round(t2 - t1) } });
     }

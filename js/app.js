@@ -5674,6 +5674,10 @@ class QuranModelRecognition {
     // A breath that has ended was heard whole: the ayah may guide its
     // edges too (a last word half-heard before the pause, «نو» for «نوم»).
     const gen = this._gen || 0;
+    // Where in the page the text given as expected begins (words added are
+    // reported by their place in it).
+    let exBase = null;
+    try { exBase = this.expectedBase ? this.expectedBase() : null; } catch (e) { exBase = null; }
     this._decoding = quranModelDecode(samples, this._expected(), undefined, !ended)
       .then((r) => {
         if (!this._running || gen !== (this._gen || 0)) return;
@@ -5686,6 +5690,11 @@ class QuranModelRecognition {
             .filter((w) => w.end > n - QM_SETTLE && w.conf != null && n - w.start >= QM_HEAR_MIN)
             .map((w) => ({ text: w.text, done: n - w.end >= QM_HEAR_DONE }));
           try { this.onhearing(pending); } catch (e) { /* its own */ }
+        }
+        // Words said between two of the text's that are not in it, from a
+        // breath heard whole (never a live window's guess).
+        if (ended && this.onextras && r.extras && r.extras.length && exBase != null) {
+          try { this.onextras({ extras: r.extras, base: exBase }); } catch (e) { /* its own */ }
         }
         // A breath heard to its end, its words placed: what listens for how
         // they were said can take them now (the page's lahn check).
@@ -5850,7 +5859,11 @@ function startVoiceModalRecording() {
   voiceModalLiveTranscript = "";
   voiceModalReopens = 0;
   setVoiceMicState("resuming");
-  const begin = "اقرأ الآية، ثم اضغط الميكروفون مجددًا لإنهاء التسجيل";
+  // The model chosen but its download failed already (as the app opened):
+  // the browser's engine hears it, and that is said rather than left unsaid.
+  const fellBack = voiceEngine() === "model" && quranModel.state === "failed" && SpeechRecognitionImpl;
+  const begin = fellBack ? "تعذّر تنزيل نموذج التلاوة — يُسمَّع بمحرّك المتصفّح. اقرأ الآية، ثم اضغط الميكروفون لإنهاء التسجيل"
+    : "اقرأ الآية، ثم اضغط الميكروفون مجددًا لإنهاء التسجيل";
   document.getElementById("voice-status-text").textContent = begin;
   startVoiceLive();
   openVoiceModalRecognition();
@@ -10418,6 +10431,7 @@ function openReciteRecognition() {
   // The words just behind where the reciter stands and a stretch ahead: a
   // live window holds a few seconds, and this is where they are.
   recognition.expected = () => reciteFlat.slice(Math.max(0, recitePointer - 12), recitePointer + 40).map((f) => f.w).join(" ");
+  recognition.expectedBase = () => Math.max(0, recitePointer - 12);
   reciteRecognition = recognition;
   reciteWaking = true;
   reciteLastEventAt = Date.now();
@@ -10449,6 +10463,7 @@ function openReciteRecognition() {
   });
   // A breath heard to its end: its words are listened to for their letters
   // and vowels.
+  recognition.onextras = mine((x) => reciteCheckAdded(x.extras, x.base));
   recognition.onphrase = mine((p) => { reciteHoldOnStumbles(); checkReciteBreath(p.to); });
   // The model's words not yet settled: the next one is drawn as it is said.
   recognition.onhearing = mine((pending) => {
@@ -10605,7 +10620,7 @@ function reciteListenAfresh() {
   if (reciteStream) { newAlignSession(reciteStream); reciteStream.carry = []; }
   setReciteHearing(0);
 }
-function reciteHoldAyah(ai, { flags = [], missed = [] }) {
+function reciteHoldAyah(ai, { flags = [], missed = [], added = [] }) {
   if (!reciteCanHold() || !recitePlan[ai]) return;
   const again = reciteHold && reciteHold.ai === ai;
   // A hold on another ayah is the one to settle first.
@@ -10621,7 +10636,12 @@ function reciteHoldAyah(ai, { flags = [], missed = [] }) {
       reciteHeldErrors.push({ idx: k, ai, word: reciteFlat[k].wi, kind: "missed", sure: true, corrected: false });
     }
   }
-  const idxs = new Set([...(again ? reciteHold.idxs : []), ...flags.map((h) => h.idx), ...missed]);
+  for (const a of added) {
+    if (!reciteHeldErrors.some((e) => e.idx === a.idx && e.kind === "added" && e.text === a.text && !e.corrected)) {
+      reciteHeldErrors.push({ idx: a.idx, ai, word: reciteFlat[a.idx].wi, kind: "added", text: a.text, sure: true, corrected: false });
+    }
+  }
+  const idxs = new Set([...(again ? reciteHold.idxs : []), ...flags.map((h) => h.idx), ...missed, ...added.map((a) => a.idx)]);
   const attempts = again ? reciteHold.attempts + 1 : 1;
   reciteRewindTo(reciteAyahStart[ai]);
   reciteHold = { ai, gate: reciteAyahEnd(ai), idxs, snap, attempts };
@@ -10666,13 +10686,48 @@ function reciteIsBasmalaWord(k) {
   const a = f && recitePlan[f.ai];
   return !!(a && a.ayah === 1 && a.surah !== 1 && f.wi < 4 && splitBismillah(a.text).bismillah);
 }
+// The last word of an ayah or the first of the next, where the two were
+// said in one breath (joined, وصل): the model runs such words together and
+// can drop one that was said. Not taken for a word left out.
+function reciteJoinWord(k) {
+  const f = reciteFlat[k];
+  if (!f) return false;
+  const j = reciteAyahStart[f.ai + 1] === k + 1 ? k + 1 : reciteAyahStart[f.ai] === k && f.ai > 0 ? k : null;
+  if (j == null) return false;
+  return reciteBreathStart < j && j < recitePointer;
+}
 // A breath's end with words passed over still marked: a word left out.
 function reciteHoldOnStumbles() {
   if (!reciteCanHold()) return;
-  const missed = [...reciteStumbles].filter((k) => k < recitePointer && !reciteIsBasmalaWord(k)).sort((a, b) => a - b);
+  const missed = [...reciteStumbles].filter((k) => k < recitePointer && !reciteIsBasmalaWord(k) && !reciteJoinWord(k)).sort((a, b) => a - b);
   if (!missed.length) { reciteMaybeReleaseHold(); return; }
   const ai = reciteFlat[missed[0]].ai;
   reciteHoldAyah(ai, { missed: missed.filter((k) => reciteFlat[k].ai === ai) });
+}
+// A word added inside an ayah: written by the model itself (sure of it),
+// long enough to be a word, and none of the words of this ayah or the ones
+// either side of it (a word said again, a reciter going back to take a run
+// again, is no addition). Between two ayahs nothing is counted - «آمين»
+// after al-Fatiha, a breath's «صدق الله العظيم».
+const RECITE_ADDED_CONF = 0.6;
+const RECITE_ADDED_MIN = 0.18 * QM_RATE;     // samples
+function reciteCheckAdded(extras, base) {
+  if (!reciteCanHold()) return;
+  for (const ex of extras) {
+    const k = base + ex.after;
+    const f = reciteFlat[k], g = reciteFlat[k + 1];
+    if (!f || !g || f.ai !== g.ai || k + 1 >= recitePointer) continue;
+    const near = new Set();
+    for (let ai = f.ai - 1; ai <= f.ai + 1; ai++) if (recitePlan[ai]) for (const w of recitePlan[ai].words) near.add(normalizeArabic(w));
+    const added = ex.words.filter((w) => {
+      const n = normalizeArabic(w.text);
+      return n.length >= 2 && w.conf != null && w.conf >= RECITE_ADDED_CONF && w.end - w.start >= RECITE_ADDED_MIN && !near.has(n) &&
+        ![...near].some((x) => x.length >= 3 && (x.includes(n) || n.includes(x)));
+    });
+    if (!added.length) continue;
+    reciteHoldAyah(f.ai, { added: [{ idx: k, text: added.map((w) => w.text).join(" ") }] });
+    return;
+  }
 }
 // Read right this time: every word it was held for said, and heard without
 // the error (a letter's, by the listening), and nothing passed over.
@@ -10683,7 +10738,7 @@ function reciteMaybeReleaseHold() {
   if (recitePointer < hold.gate) return;
   for (let k = start; k < hold.gate; k++) if (reciteStumbles.has(k) && !reciteIsBasmalaWord(k)) return;
   for (const k of hold.idxs) {
-    const letterHeld = reciteHeldErrors.some((e) => e.idx === k && e.kind !== "missed" && !e.corrected);
+    const letterHeld = reciteHeldErrors.some((e) => e.idx === k && e.kind !== "missed" && e.kind !== "added" && !e.corrected);
     if (letterHeld && !reciteWordTime[k]) return;          // not listened to yet
     if (reciteHarakat.some((h) => h.idx === k && reciteHoldable(h))) return;
   }
@@ -10735,6 +10790,7 @@ function showReciteHoldAlert() {
   const parts = byWord.slice(0, 2).map((g) => {
     const word = a.words[g[0].word] || reciteFlat[g[0].idx].w;
     if (g[0].kind === "missed") return `«${word}» لم تُقرأ كما هي (سقطت أو تغيّرت)`;
+    if (g[0].kind === "added") return `زدتَ «${g[0].text}» بعد «${word}»`;
     return `«${lahnWordHTML(word, g)}»: ${g.map((e) => harakatNote(e, word)).join("، ")}`;
   });
   const lead = hold.attempts > 1 ? "لم تُصحَّح بعد." : "لحنٌ جليّ.";
@@ -11168,7 +11224,7 @@ function renderReciteResultCard() {
   if (!card) return;
   const total = recitePlan.length, reached = Number(box.dataset.reached || 0), missed = Number(box.dataset.missed || 0);
   // What held the page counts too: read right after, or not.
-  const held = reciteHeldErrors.filter((e) => e.kind !== "missed");
+  const held = reciteHeldErrors.filter((e) => e.kind !== "missed" && e.kind !== "added");
   const count = (letters, sure) => reciteHarakat.filter((h) => LAHN_LETTER_KINDS.has(h.kind) === letters && h.sure === sure).length
     + (sure ? held.filter((e) => LAHN_LETTER_KINDS.has(e.kind) === letters).length : 0);
   const sureL = count(true, true), maybeL = count(true, false), sureV = count(false, true), maybeV = count(false, false);
@@ -11236,11 +11292,11 @@ function renderReciteHarakatSummary() {
   const heldRow = (g) => {
     const e0 = g[0], a = recitePlan[e0.ai];
     const word = (a && a.words[e0.word]) || (reciteFlat[e0.idx] || {}).w || "";
-    const letters = g.filter((e) => e.kind !== "missed");
+    const letters = g.filter((e) => e.kind !== "missed" && e.kind !== "added");
     return `<div class="rs-err rs-held${e0.corrected ? " fixed" : ""}"><span class="rs-held-mark" aria-hidden="true">${e0.corrected ? "✓" : "!"}</span>
       <span class="fix-body"><span class="fix-top"><span class="recite-fix-word">${letters.length ? lahnWordHTML(word, letters) : word}</span>
       <span class="rs-err-kind">· لحن جليّ · الآية ${a ? a.ayah : ""} · ${e0.corrected ? "صحّحتَه بالإعادة" : "لم يُصحَّح"}</span></span>
-      ${g.map((e) => `<span class="fix-note">${e.kind === "missed" ? "لم تُقرأ كما هي: سقطت أو تغيّرت" : harakatNote(e, word)}</span>`).join("")}</span></div>`;
+      ${g.map((e) => `<span class="fix-note">${e.kind === "missed" ? "لم تُقرأ كما هي: سقطت أو تغيّرت" : e.kind === "added" ? `زدتَ بعدها «${e.text}»` : harakatNote(e, word)}</span>`).join("")}</span></div>`;
   };
   el.innerHTML = heldG.map(heldRow).join("") + list.map(row).join("");
   el.querySelectorAll(".lahn-play").forEach((btn) => btn.addEventListener("click", () => playLahnClip((list[+btn.dataset.i].find((f) => f.clip) || {}).clip)));
@@ -11462,7 +11518,7 @@ function finishRecitePage() {
 let lahnPractice = null;
 function lahnPracticeGroups() {
   const errs = [
-    ...reciteHeldErrors.filter((e) => !e.corrected && e.kind !== "missed"),
+    ...reciteHeldErrors.filter((e) => !e.corrected && e.kind !== "missed" && e.kind !== "added"),
     ...reciteHarakat.filter((h) => h.sure), ...reciteHarakat.filter((h) => !h.sure),
   ];
   return groupLahnByWord(errs, (e) => e.idx);

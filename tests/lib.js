@@ -64,13 +64,16 @@ const FAKE_SR = () => {
 };
 
 // 9191 serves this checkout; 9192 the baseline (see tests/server.js).
-async function boot(browser, { port = 9191, ayahs = [], state = {}, surahs = [], viewport = { width: 411, height: 891 }, dpr = 1, ctxOptions = {}, fakeSR = true } = {}) {
+async function boot(browser, { port = 9191, ayahs = [], state = {}, surahs = [], viewport = { width: 411, height: 891 }, dpr = 1, ctxOptions = {}, fakeSR = true, block = [] } = {}) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: dpr, ...ctxOptions });
   const page = await ctx.newPage();
   const errs = [];
   page.on("pageerror", (e) => errs.push(e.message));
   await page.route(/api\./, (r) => r.fulfill({ json: { data: [] } }));
   await page.route("**/cdn.islamic.network/**", (r) => r.abort());
+  // Hosts refused from the first request (the app starts downloading the
+  // Quran model as it opens).
+  for (const re of block) await page.route(re, (r) => r.abort());
   const all = [...new Set([...surahs, ...ayahs.map((x) => x[0])])];
   await page.route("**/v1/surah", (r) => r.fulfill({ json: { data: all.map((n) => { const d = SURAH(n); return { number: n, name: d.name, englishName: d.englishName, englishNameTranslation: "x", numberOfAyahs: d.numberOfAyahs, revelationType: d.revelationType }; }) } }));
   for (const n of all) await page.route(new RegExp(`/v1/surah/${n}/`), (r) => r.fulfill({ json: { data: SURAH(n) } }));

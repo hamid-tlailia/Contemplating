@@ -134,7 +134,7 @@ const cases = {
       const wait = (ms) => new Promise((res) => setTimeout(res, ms));
       const engine = voiceEngine(), kind = createVoiceRecognitionInstance().constructor.name;
       const select = document.getElementById("voice-engine-select").value;
-      const preloaded = quranModel.state; // not downloaded at startup for anyone who did not choose it
+      const preloaded = quranModel.state; // the default engine: its download begins as the app opens
       window.__cb = [];
       openVoiceModal("قُلْ هُوَ ٱللَّهُ أَحَدٌ", (a) => __cb.push(a), {});
       await wait(50);
@@ -144,8 +144,7 @@ const cases = {
       return { engine, kind, select, preloaded, during: notes.find((n) => /يُنزَّل نموذج التلاوة/.test(n)) || "", state: quranModel.state };
     });
     // The same with the download refused: the browser's engine takes the recording over.
-    const { page: p2, errs: e2 } = await boot(browser, { ayahs: [[1, 1, 7]], ctxOptions: NET, state: { voiceEngine: null } });
-    await p2.route(/huggingface\.co/, (x) => x.abort());
+    const { page: p2, errs: e2 } = await boot(browser, { ayahs: [[1, 1, 7]], ctxOptions: NET, state: { voiceEngine: null }, block: [/huggingface\.co/] });
     const f = await p2.evaluate(async () => {
       const wait = (ms) => new Promise((res) => setTimeout(res, ms));
       window.__cb = [];
@@ -161,7 +160,7 @@ const cases = {
     });
     await browser.close();
     const unrelated = [...errs, ...e2].filter((e) => !/huggingface|ERR_FAILED|Failed to load resource/.test(e));
-    return { pass: r.engine === "model" && r.kind === "QuranModelRecognition" && r.select === "model" && r.preloaded === "idle" && /٪/.test(r.during) && r.state === "ready" &&
+    return { pass: r.engine === "model" && r.kind === "QuranModelRecognition" && r.select === "model" && ["idle", "loading", "ready"].includes(r.preloaded) && (/٪/.test(r.during) || r.preloaded === "ready") && r.state === "ready" &&
       f.state === "failed" && /محرّك المتصفّح/.test(f.status) && f.cb[0] === 100 && !unrelated.length,
       info: `المحرّك ${r.engine} (${r.kind}) · الإعدادات «${r.select}» · قبل التسميع ${r.preloaded} · «${r.during.slice(0, 50)}» — تعذّر: «${f.status.slice(0, 45)}» · نجح ${JSON.stringify(f.cb)}${unrelated.length ? " · " + unrelated : ""}` };
   },
