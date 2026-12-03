@@ -117,6 +117,9 @@ const cases = {
         document.getElementById("btn-recite-mic").click();
         const trace = [];
         for (let t = 0; t < 55 && recitePointer < reciteFlat.length; t++) { await wait(1000); if (t % 5 === 4) trace.push(recitePointer); }
+        // The last ayah is listened to once the reciter stops after it, and
+        // then the page ends: a moment, not at once.
+        for (let t = 0; t < 60 && document.getElementById("recite-summary").classList.contains("hidden"); t++) await wait(200);
         const done = !document.getElementById("recite-summary").classList.contains("hidden");
         return { pointer: recitePointer, total: reciteFlat.length, stumbles: [...reciteStumbles].map((i) => reciteFlat[i].w), trace: trace.join(","), done,
           alert: document.getElementById("recite-alert").textContent };

@@ -5671,7 +5671,7 @@ class QuranModelRecognition {
 
   _tick() {
     if (!this._running || this._decoding || this._speech < QM_MIN_SPEECH) return;
-    let samples, ended = false, phrase = null, settled = false;
+    let samples, ended = false, phrase = null, settled = false, silent = 0;
     if (this._phrase && this._phrase.to != null) {
       // A phrase a breath has just ended comes first, and is never skipped.
       samples = this._since(this._phrase.from, this._phrase.to);
@@ -5685,6 +5685,7 @@ class QuranModelRecognition {
       this._decodedAt = this._heard;
       samples = this._since(Math.max(this._winStart, this._heard - QM_WINDOW));
       settled = true;
+      silent = this._heard - this._lastSpeech;
     } else {
       // Nothing new said since the last decode, or too little said yet since
       // the last breath to be words rather than the breath itself.
@@ -5703,7 +5704,12 @@ class QuranModelRecognition {
     this._decoding = quranModelDecode(samples, this._expected(), undefined, !ended)
       .then((r) => {
         if (!this._running || gen !== (this._gen || 0)) return;
-        this._send(qmHeardSoFar(r, n, ended || settled), r.confidence, false);
+        // After a quiet: the words begun before it - not a word the model
+        // finds in the quiet itself (it fills silence with what it knows
+        // comes next: the next ayah written before it was said).
+        const text = settled && r.words ? r.words.filter((w) => w.start < n - silent + QM_FRAME).map((w) => w.text).join(" ")
+          : qmHeardSoFar(r, n, ended);
+        this._send(text, r.confidence, false);
         if (this.onhearing) {
           // Only what the model itself wrote (a word the guide put in from
           // the ayah has no confidence of its own - it may not have been
