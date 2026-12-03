@@ -7267,3 +7267,9 @@ html { scrollbar-gutter: auto; }
 /* The tab beside the one under the finger, while a swipe is under way. */
 main#app { position: relative; overflow-x: clip; }
 .tab-panel.fx-peek { display: block !important; position: absolute; margin: 0; pointer-events: none; animation: none !important; z-index: 1; }
+
+/* The first moment of a load: the page's content held back until the app has
+   filled it from what is saved (the head script sets data-booting, app.js
+   takes it off), then shown with a quick fade - no «0» before the count. */
+main#app { transition: opacity .18s ease; }
+:root[data-booting] main#app { opacity: 0; transition: none; }

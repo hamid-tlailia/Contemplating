@@ -62,6 +62,27 @@
     firstRun = !parsed || !parsed.ayahs || Object.keys(parsed.ayahs).length === 0;
   } catch (e) { firstRun = false; }
   document.documentElement.setAttribute("data-first-run", firstRun ? "true" : "false");
+  // The look, in the same frame: the theme, its light or dark, the background
+  // and the ayah font were put on by app.js once it had run - the default
+  // green showed first, then the chosen theme (the flash on every refresh).
+  // The font's family and size, and the status bar's colour, are values the
+  // app works out; it keeps the last ones (tadabbur_boot) for this moment.
+  try {
+    var st = parsed || {}, root = document.documentElement;
+    if (st.theme) root.setAttribute("data-theme", st.theme);
+    if (st.colorScheme && st.colorScheme !== "system") root.setAttribute("data-scheme", st.colorScheme);
+    if (st.background) root.setAttribute("data-bg", st.background);
+    var boot = JSON.parse(localStorage.getItem("tadabbur_boot") || "{}");
+    if (boot.ff) root.style.setProperty("--ayah-font-family", boot.ff);
+    if (boot.fs) root.style.setProperty("--ayah-font-size", boot.fs);
+    if (boot.bar) { var meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.setAttribute("content", boot.bar); }
+  } catch (e) { /* the app puts it all on in a moment anyway */ }
+  // The numbers: the page's markup carries zeros and placeholders that the
+  // app fills from what is saved - shown before it does, they flashed «0»
+  // and then the real count. The page is held back until it has (a moment;
+  // and never more than three seconds, whatever happens).
+  document.documentElement.setAttribute("data-booting", "");
+  setTimeout(function () { document.documentElement.removeAttribute("data-booting"); }, 3000);
 
   // Last line of defence. app.js sets __tadabburBooted at the very end of
   // itself; if that never happens the app is half-built - which is what a

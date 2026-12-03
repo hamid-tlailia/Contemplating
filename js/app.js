@@ -13761,6 +13761,15 @@ function syncThemeColorMeta() {
   if (!meta) return;
   const surface = getComputedStyle(document.documentElement).getPropertyValue("--surface").trim();
   if (surface) meta.setAttribute("content", surface);
+  rememberBootLook({ bar: surface });
+}
+// What the head script puts on before the first paint, next time: values
+// worked out here that the saved state alone does not hold.
+function rememberBootLook(part) {
+  try {
+    const now = JSON.parse(localStorage.getItem("tadabbur_boot") || "{}");
+    localStorage.setItem("tadabbur_boot", JSON.stringify({ ...now, ...part }));
+  } catch (e) { /* only a head start */ }
 }
 
 if (window.matchMedia) {
@@ -13772,6 +13781,7 @@ if (window.matchMedia) {
 
 function applyFontSize() {
   document.documentElement.style.setProperty("--ayah-font-size", FONT_SIZES[state.fontSize] || FONT_SIZES.medium);
+  rememberBootLook({ fs: FONT_SIZES[state.fontSize] || FONT_SIZES.medium });
   // Bigger text needs a differently sized panel, and no resize event fires
   // for a change made in the settings sheet.
   fitLearnAyahHeight();
@@ -13781,6 +13791,7 @@ function applyFontSize() {
 function applyFont() {
   const font = FONTS.find((f) => f.id === state.font) || FONTS[0];
   document.documentElement.style.setProperty("--ayah-font-family", font.family);
+  rememberBootLook({ ff: font.family });
   fitLearnAyahHeight();
   fitReviewAyahHeight();
 }
@@ -14645,3 +14656,5 @@ applyNumerals();
 // clear the shell cache and reload once rather than leaving someone staring
 // at blank buttons.
 window.__tadabburBooted = true;
+// Everything drawn from what is saved: the page is shown (see the head script).
+requestAnimationFrame(() => document.documentElement.removeAttribute("data-booting"));
