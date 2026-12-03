@@ -5453,11 +5453,13 @@ const QM_TICK = 350;
 // Measured (tests/model-sync.test.js, 180 words): at 0.3 s «وَمِن شَرِّ» was
 // written before it was said; at 0.4 s and above, nothing was.
 const QM_SETTLE = 0.45 * QM_RATE;
-// Quiet this long after speech, and the word said last is over: the window
+// Quiet this long after speech (longer than the gap between two words -
+// 0.3 s took «عليهم ... ولا» for a stop, and wrote «الضالين» early), and the
+// word said last is over: the window
 // is heard once more at once and every word in it written, the last one
 // too - it does not wait for the pause to be called a breath (QM_PAUSE) and
 // the phrase after it (QM_TAIL), a second and more after the word ended.
-const QM_SILENT_SETTLE = 0.3 * QM_RATE;
+const QM_SILENT_SETTLE = 0.45 * QM_RATE;
 // A word not yet settled is shown as being said only once this much of it
 // has been heard, and taken as heard to its end once the audio has run this
 // far past it. Neither is a timing of its letters: the model gives a word
@@ -5508,6 +5510,7 @@ class QuranModelRecognition {
     this._realEnd = null;                   // where the last breath that was words was last heard
     this._winStart = 0;                     // where the live window may begin: the last breath
     this._settle = false; this._settledAt = null;  // a window to hear again once the reciter has gone quiet
+    this._settledN = 0; this._pendingN = 0;        // the last live window: words settled, and still being heard
     this._decodedAt = -1;
     this._phrase = null;                    // a phrase ended by a breath, to decode once more whole
     this._rest = new Float32Array(0);
@@ -5707,9 +5710,32 @@ class QuranModelRecognition {
         // After a quiet: the words begun before it - not a word the model
         // finds in the quiet itself (it fills silence with what it knows
         // comes next: the next ayah written before it was said).
-        const text = settled && r.words ? r.words.filter((w) => w.start < n - silent + QM_FRAME).map((w) => w.text).join(" ")
-          : qmHeardSoFar(r, n, ended);
+        // And only up to the first word that did not end before the quiet
+        // began: past it, everything is a guess at what comes next (at a
+        // short stop in al-Fatiha it wrote «عليهم ولا الضالين», all three
+        // before they were said, timed inside the speech).
+        const text = settled && r.words ? (() => {
+          const out = [];
+          for (const w of r.words) {
+            if (w.end > n - silent + 2 * QM_FRAME) break;
+            out.push(w.text);
+          }
+          // Never more than the live window had already settled, plus the
+          // words it was still hearing (QM_SETTLE): the quiet only lets those
+          // in early, it does not add any.
+          return out.slice(0, this._settledN + this._pendingN).join(" ");
+        })() : qmHeardSoFar(r, n, ended);
         this._send(text, r.confidence, false);
+        // What a live window had settled, and what it was still hearing: the
+        // most a quiet after it may write.
+        if (!ended && !settled && r.words) {
+          this._settledN = r.words.filter((w) => w.end <= n - QM_SETTLE).length;
+          // Being heard: the model's own word (not the guide's), with some of
+          // it heard already - not a guess at the window's very edge.
+          let k = this._settledN;
+          while (k < r.words.length && r.words[k].conf != null && n - r.words[k].start >= QM_HEAR_MIN) k++;
+          this._pendingN = k - this._settledN;
+        }
         if (this.onhearing) {
           // Only what the model itself wrote (a word the guide put in from
           // the ayah has no confidence of its own - it may not have been
