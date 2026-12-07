@@ -1184,6 +1184,35 @@
     <button class="btn primary" id="btn-recite-start">ابدأ من أوّلها</button>
   </div>
 
+  <!-- «من أي موضع»: read from memory, anywhere, and the page finds where
+       (openReciteSeek). Listening, then the place found. -->
+  <div class="recite-seek hidden" id="recite-seek">
+    <div class="seek-listen" id="seek-listen">
+      <p class="seek-title">اقرأ من حفظك</p>
+      <p class="seek-sub">من أي سورة شئت — أسمعك وأبحث عن موضعك</p>
+      <button class="seek-mic" id="btn-seek-mic" aria-label="أوقف الاستماع"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v4"/><path d="M8 23h8"/></svg></button>
+      <div class="seek-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <p class="seek-heard" id="seek-heard"></p>
+      <div class="seek-card">
+        <p class="seek-count" id="seek-count">أبحث في 6236 آية…</p>
+        <div class="seek-prog"><i id="seek-prog"></i></div>
+        <p class="seek-hint">اقرأ آيةً كاملة على الأقلّ ليتّضح الموضع</p>
+      </div>
+    </div>
+    <div class="seek-found hidden" id="seek-found">
+      <p class="seek-found-title">✓ وجدتُ موضعك</p>
+      <div class="seek-found-card">
+        <div class="seek-band mushaf-surah-mark" id="seek-band"></div>
+        <p class="seek-ayah" id="seek-ayah"></p>
+        <p class="seek-meta" id="seek-meta"></p>
+      </div>
+      <button class="btn primary seek-go" id="btn-seek-go">تابِع من هنا <span class="seek-ring" id="seek-ring" aria-hidden="true"></span></button>
+      <button class="btn seek-not" id="btn-seek-not">ليس هذا الموضع</button>
+      <p class="seek-tag">يتابع وحده بعد ثلاث ثوانٍ إن واصلتَ القراءة</p>
+      <div class="seek-cands hidden" id="seek-cands"></div>
+    </div>
+  </div>
+
   <div class="tasmee-body recite-body hidden" id="recite-body">
     <div class="recite-page" id="recite-page"></div>
   </div>
@@ -1337,6 +1366,10 @@
       <button id="btn-voice-retry" class="btn">ابدأ من جديد</button>
       <button id="btn-voice-verify" class="btn primary">انتهيت</button>
     </div>
+
+    <!-- After a reading whose words were right but whose saying was not:
+         a page of its own in place of the rest (openVoiceLahnPage). -->
+    <div id="voice-lahn-page" class="voice-lahn-page hidden" aria-live="polite"></div>
   </div>
 </div>
 

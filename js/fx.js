@@ -15,12 +15,16 @@
   const g = window.gsap;
   if (!g) return;
   const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
-  if (reduce && reduce.matches) return;
   const root = document.documentElement;
-  root.classList.add("fx-on");
+  // Asked for less motion: the decoration goes (cards rising, sheets, the
+  // press), but a page that follows the finger stays - that is the finger's
+  // own movement, not an animation laid on top of it.
+  const decorate = !(reduce && reduce.matches);
+  if (decorate) root.classList.add("fx-on");
   const CLEAR = "transform,opacity";
   let swiped = false;           // the tab now arriving came by a swipe: it is in place already
 
+  if (decorate) {
   // ---- a tab opened from the bar ----
   const enterTab = (panel) => {
     const kids = [...panel.children].filter((el) => {
@@ -86,6 +90,8 @@
   };
   document.addEventListener("pointerup", release, { passive: true });
   document.addEventListener("pointercancel", release, { passive: true });
+
+  }
 
   // ---- swiping between tabs ----
   // The page under the finger moves with it; the tab beside it in the bar

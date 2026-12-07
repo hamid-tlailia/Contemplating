@@ -62,17 +62,18 @@ const cases = {
           for (let i = 0; i < 80 && /يُفحص/.test(document.getElementById("voice-score-area").textContent); i++) await wait(250);
           await wait(1500);
           const area = document.getElementById("voice-score-area");
-          return { changedAt, score: (area.querySelector(".vr-score") || {}).textContent || "", harakat: (area.querySelector(".vr-harakat") || {}).textContent || "",
+          return { changedAt, score: (area.querySelector(".vr-score") || {}).textContent || "", harakat: (document.querySelector("#voice-modal-overlay .vr-harakat") || {}).textContent || "",
             marked: [...area.querySelectorAll(".vr-word.harakat")].map((e) => e.textContent), cb: __cb,
             open: !document.getElementById("voice-modal-overlay").classList.contains("modal-closed"),
-            next: !![...area.querySelectorAll("button")].find((b) => b.textContent === "تابع") };
+            page: !document.getElementById("voice-lahn-page").classList.contains("hidden"),
+            next: !![...document.querySelectorAll("#voice-lahn-page button")].find((b) => b.textContent === "تابع") };
         }, change);
         return { ...r, errs };
       } finally { await browser.close(); }
     })();
     const clean = await run(false), changed = await run(true);
     const pass = /100%/.test(clean.score) && /لم يُسمع فيها خطأ/.test(clean.harakat) && clean.cb[0] === 100 &&
-      /100%/.test(changed.score) && /ٱلْحَمْدُ/.test(changed.harakat) && /مفتوحةً/.test(changed.harakat) && changed.marked.length === 1 && changed.open && changed.next && !changed.cb.length &&
+      /100%/.test(changed.score) && /ٱلْحَمْدُ/.test(changed.harakat) && /مفتوحةً/.test(changed.harakat) && changed.marked.length === 1 && changed.open && changed.page && changed.next && !changed.cb.length && !clean.page &&
       !clean.errs.length && !changed.errs.length;
     return { pass, info: `صحيح: «${clean.score}» · «${clean.harakat.slice(0, 40)}» · نجح ${JSON.stringify(clean.cb)} — مُبدل: «${changed.score}» · «${changed.harakat.slice(0, 90)}» · مُعلَّم ${JSON.stringify(changed.marked)} · ينتظر «تابع» ${changed.next}${[...clean.errs, ...changed.errs].length ? " · " + [...clean.errs, ...changed.errs] : ""}` };
   },

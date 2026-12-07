@@ -3740,19 +3740,37 @@ async function extendOpenReading() {
   }
 }
 
+// A page turned, as a page turns: the one being read goes off the way it
+// is pushed, and the next comes in from the other side (GSAP; without it,
+// or mid-turn, the page simply changes). sign: 1 the next page (it comes in
+// from the left, an Arabic book's next page), -1 the one before.
+let mushafTurning = false;
+function mushafTurn(sign, change) {
+  const g = window.gsap;
+  const el = document.querySelector("#mushaf-reader-overlay .reader-frame");
+  if (!g || !el || mushafTurning) { change(); return; }
+  mushafTurning = true;
+  const w = el.offsetWidth || window.innerWidth;
+  g.to(el, { x: sign * w * 0.55, opacity: 0, duration: 0.17, ease: "power2.in", overwrite: true, onComplete: () => {
+    change();
+    g.fromTo(el, { x: -sign * w * 0.55, opacity: 0 }, { x: 0, opacity: 1, duration: 0.32, ease: "power3.out", clearProps: "transform,opacity",
+      onComplete: () => { mushafTurning = false; } });
+  } });
+}
+
 async function goToNextMushafPage() {
   if (mushafPageIndex >= mushafPages.length - 1 && wirdIsOpen()) {
     const grew = await extendOpenReading();
     if (grew) {
-      mushafPageIndex++;
-      renderMushafReaderPage();
+      mushafTurn(1, () => { mushafPageIndex++; renderMushafReaderPage(); });
       return;
     }
   }
   if (mushafPageIndex < mushafPages.length - 1) {
-    mushafPageIndex++;
-    renderMushafReaderPage();
+    mushafTurn(1, () => { mushafPageIndex++; renderMushafReaderPage(); });
   } else {
+    const el = document.querySelector("#mushaf-reader-overlay .reader-frame");
+    if (window.gsap && el) window.gsap.to(el, { x: 0, duration: 0.3, ease: "power3.out", clearProps: "transform" });
     // Nothing is credited to the wird for having merely turned pages -
     // only an explicit "نعم، أنهيت" here commits the whole session, so
     // reaching the last page while just browsing (or closing without
@@ -3825,9 +3843,12 @@ async function finishMushafReading() {
 }
 
 function goToPrevMushafPage() {
-  if (mushafPageIndex === 0) return;
-  mushafPageIndex--;
-  renderMushafReaderPage();
+  const el = document.querySelector("#mushaf-reader-overlay .reader-frame");
+  if (mushafPageIndex === 0) {
+    if (window.gsap && el) window.gsap.to(el, { x: 0, duration: 0.3, ease: "power3.out", clearProps: "transform" });
+    return;
+  }
+  mushafTurn(-1, () => { mushafPageIndex--; renderMushafReaderPage(); });
 }
 
 // Which page is open is part of where the reader is, so a refresh returns to
@@ -3843,19 +3864,56 @@ on("btn-mushaf-reader-close", "click", closeMushafReader);
 
 // Swipe right (finger moves toward the right) turns to the next page, to
 // match how a physical Mushaf/RTL reading app turns pages forward.
+// The page follows the finger while it is dragged, and from where it was let
+// go turns the rest of the way - or settles back.
 (() => {
   const body = document.getElementById("mushaf-reader-body");
-  let touchStartX = null;
-  body.addEventListener("touchstart", (e) => { touchStartX = e.touches[0].clientX; });
+  const frame = () => document.querySelector("#mushaf-reader-overlay .reader-frame");
+  let touchStartX = null, touchStartY = null, sideways = null;
+  body.addEventListener("touchstart", (e) => { touchStartX = e.touches[0].clientX; touchStartY = e.touches[0].clientY; sideways = null; }, { passive: true });
+  body.addEventListener("touchmove", (e) => {
+    if (touchStartX === null || mushafTurning) return;
+    const dx = e.touches[0].clientX - touchStartX, dy = e.touches[0].clientY - touchStartY;
+    if (sideways === null && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) sideways = Math.abs(dx) > Math.abs(dy) * 1.3;
+    if (!sideways || !window.gsap || !frame()) return;
+    window.gsap.set(frame(), { x: dx * 0.6, opacity: 1 - Math.min(0.5, Math.abs(dx) / 900) });
+  }, { passive: true });
   body.addEventListener("touchend", (e) => {
     if (touchStartX === null) return;
     const dx = e.changedTouches[0].clientX - touchStartX;
     touchStartX = null;
-    if (Math.abs(dx) < 50) return;
+    if (Math.abs(dx) < 50 || !sideways) {
+      if (window.gsap && frame()) window.gsap.to(frame(), { x: 0, opacity: 1, duration: 0.28, ease: "power3.out", clearProps: "transform,opacity" });
+      return;
+    }
     if (dx > 0) goToNextMushafPage();
     else goToPrevMushafPage();
-  });
+  }, { passive: true });
 })();
+
+// The screen kept lit while there is reading to be done: the page being
+// recited (listening or not), the voice test, the wird being read. A phone
+// dimmed and locked itself half-way through an ayah. Asked for again when
+// the app comes back to the front (the lock goes with it when it is hidden).
+let screenWake = null;
+function wantScreenAwake() {
+  const open = (id) => { const el = document.getElementById(id); return !!el && !el.classList.contains("modal-closed"); };
+  return open("recite-overlay") || open("voice-modal-overlay") || open("mushaf-reader-overlay") || open("lahn-practice");
+}
+async function syncScreenWake() {
+  if (!("wakeLock" in navigator)) return;
+  const want = wantScreenAwake() && document.visibilityState === "visible";
+  try {
+    if (want && !screenWake) {
+      screenWake = await navigator.wakeLock.request("screen");
+      screenWake.addEventListener("release", () => { screenWake = null; });
+    } else if (!want && screenWake) {
+      const w = screenWake; screenWake = null; await w.release();
+    }
+  } catch (e) { screenWake = null; /* refused (battery saver): the phone decides */ }
+}
+setInterval(syncScreenWake, 1500);
+document.addEventListener("visibilitychange", syncScreenWake);
 
 // ---------- Swiping between tabs ----------
 // The four tabs are a row, and a phone should let a thumb walk along it.
@@ -4594,6 +4652,59 @@ function stripRecitationPreamble(transcript, correctWords) {
   return words.join(" ");
 }
 
+// A reciter who slips goes back and says it again - the ayah from its start,
+// or the last word or two - the way one does before a teacher. What was said
+// before going back is not part of the reading he means: graded as it was,
+// it is a run of words "not in the ayah" and the reading he got right fails.
+//
+// So the transcript is read the way it was said: words follow the ayah from
+// where the reciter is; when they stop following it and two in a row pick it
+// up again further back, he has gone back - everything from there on is
+// dropped and he goes on from that place. And a word said wrong and at once
+// said right (a near-miss followed by the word itself) is a correction, not
+// an extra word. Anything else unmatched stays, and is graded as before.
+function voiceWordsNear(a, b) {
+  const x = normalizeArabic(a), y = normalizeArabic(b);
+  if (!x || !y) return false;
+  const m = x.length, n = y.length;
+  if (Math.abs(m - n) > 2) return false;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n] <= Math.max(1, Math.floor(Math.max(m, n) / 3));
+}
+function foldRetakes(correctText, transcript) {
+  const cw = quranWords(correctText);
+  const said = String(transcript || "").trim().split(/\s+/).filter(Boolean);
+  const hit = (i, w) => i >= 0 && i < cw.length && w != null && answerMatchesQuranWord(cw[i], w, HEARD);
+  let out = [];            // { w, at }: at = the ayah word it was said for, -1 none
+  let p = 0, from = -1;
+  for (let j = 0; j < said.length; j++) {
+    const w = said[j];
+    if (hit(p, w)) { out.push({ w, at: p++ }); continue; }
+    // Gone back: two words in a row that pick the ayah up behind where he is.
+    let back = -1;
+    for (let i = p - 1; i >= 0; i--) if (hit(i, w) && hit(i + 1, said[j + 1])) { back = i; break; }
+    if (back >= 0) {
+      let keep = 0;
+      out.forEach((o, k) => { if (o.at >= 0 && o.at < back) keep = k + 1; });
+      out = out.slice(0, keep);
+      p = back; from = back;
+      out.push({ w, at: p++ });
+      continue;
+    }
+    // A near-miss of the word due, said right straight after: corrected.
+    if (hit(p, said[j + 1]) && voiceWordsNear(cw[p], w)) continue;
+    // The engine dropped one word: found one place on.
+    if (hit(p + 1, w) && (j + 1 >= said.length || hit(p + 2, said[j + 1]) || p + 2 >= cw.length)) { p += 1; out.push({ w, at: p++ }); continue; }
+    out.push({ w, at: -1 });
+  }
+  return { text: out.map((o) => o.w).join(" "), from };
+}
+
 function diffRecitation(correctText, transcript) {
   const correctWords = quranWords(correctText);
   // Both cleanups belong here too, not only in the modal: this is also the
@@ -4725,6 +4836,7 @@ let voiceModalGraceUsed = false;
 let voiceModalRef = null;
 // The harakat check of the last recording, while it runs and once it has.
 let voiceModalHarakat = null;
+let voiceModalMuqattaat = null;   // the ayah's letters read as a word (muqattaatCheck)
 let voiceModalSamples = null;   // the recording the check listened to, for hearing a word back
 
 // onSuccess (optional): called after a high-accuracy verification, so the
@@ -4744,6 +4856,7 @@ function openVoiceModal(correctText, onSuccess, { continueOnLowAccuracy = false,
   voiceModalCorrectText = correctText;
   voiceModalRef = ref && ref.surah && ref.ayah ? { surah: +ref.surah, ayah: +ref.ayah, from: ref.from || 0 } : null;
   voiceModalHarakat = null;
+  voiceModalMuqattaat = null;
   voiceModalAllowLowAccuracyContinue = continueOnLowAccuracy;
   voiceModalOnSuccess = onSuccess || null;
   voiceModalOnFail = onFail;
@@ -4799,6 +4912,7 @@ function resetVoiceModal({ keepVerdict = false } = {}) {
   scoreArea.innerHTML = "";
   scoreArea.classList.add("hidden");
   document.getElementById("voice-modal-actions").classList.add("hidden");
+  closeVoiceLahnPage();
 }
 
 // Ported from a working continuous-dictation implementation in another of
@@ -5500,6 +5614,7 @@ class QuranModelRecognition {
   start() {
     if (this._running) throw new Error("InvalidStateError");
     this._running = true;
+    this._keepFrom = 0;                     // where the recitation started over, if it did
     this._chunks = []; this._len = 0;       // what has been heard, up to QM_KEEP of it
     this._dropped = 0;                      // how much older audio has been let go of
     this._heard = 0;                        // samples heard in all
@@ -5657,6 +5772,10 @@ class QuranModelRecognition {
   // page was held is placed now that it is not).
   relisten() { this._decodedAt = -1; }
 
+  // The recitation starts over here (the reciter went back to the ayah's
+  // start): the whole of it, decoded and listened to at the end, is from here.
+  restartFrom(at) { this._keepFrom = Math.max(this._keepFrom || 0, Math.max(0, at)); }
+
   // The audio from absolute sample `from` to `to` (now, by default).
   _since(from, to = this._heard) {
     const start = Math.max(0, from - this._dropped);
@@ -5752,7 +5871,7 @@ class QuranModelRecognition {
         }
         // A breath heard to its end, its words placed: what listens for how
         // they were said can take them now (the page's lahn check).
-        if (phrase && this.onphrase) { try { this.onphrase(phrase); } catch (e) { /* its own */ } }
+        if (phrase && this.onphrase) { phrase.words = r.words || []; try { this.onphrase(phrase); } catch (e) { /* its own */ } }
       })
       .catch(() => {})
       .finally(() => { this._decoding = null; if (this._phrase || this._settle) this._tick(); });
@@ -5779,15 +5898,16 @@ class QuranModelRecognition {
     try {
       if (this._decoding) await this._decoding;
       if (this._speech >= QM_MIN_SPEECH) {
-        const from = full ? 0 : Math.max(this._winStart, this._heard - QM_WINDOW);
+        const from = full ? (this._keepFrom || 0) : Math.max(this._winStart, this._heard - QM_WINDOW);
         // Kept for a second listening (the harakat check), never sent anywhere.
-        if (full) this.lastSamples = this._since(0);
+        if (full) this.lastSamples = this._since(from);
         const audio = this._since(from);
         let r = full ? await quranModelDecodeLong(audio, this._expected())
           : await quranModelDecode(audio, this._expected());
         if (full) r = dropTrailingNoise(r, audio, this._expected());
         this.lastRaw = r.raw || r.text || "";
         this.lastRegions = r.regions || [];
+        this.lastWords = full ? r.words || [] : null;   // timed from lastSamples' first sample
         this._send(r.text || "", r.confidence, true);
       } else if (this._text) {
         this._send(this._text, 0, true);
@@ -5933,6 +6053,8 @@ function openVoiceModalRecognition() {
   voiceModalWatchdog = watchdog;
   const recognition = createVoiceRecognitionInstance();
   recognition.expected = () => voiceModalCorrectText;
+  // Words added are reported by their place in the ayah.
+  recognition.expectedBase = () => 0;
   voiceModalRecognition = recognition;
   voiceModalWaking = true;
   voiceModalLastEventAt = Date.now();
@@ -5957,6 +6079,7 @@ function openVoiceModalRecognition() {
     setVoiceMicState("resuming");
   });
 
+  recognition.onextras = mine((x) => voiceLiveExtras(x.extras));
   recognition.onhearing = mine((pending) => {
     const next = voiceLive && voiceLive.flat[voiceLive.pointer];
     setVoiceHearing(next ? hearingFromPending(next.w, pending) : 0);
@@ -6073,6 +6196,12 @@ async function stopVoiceModalRecording() {
     // the result if every word turns out right.
     voiceModalHarakat = null;
     voiceModalSamples = recognition.lastSamples || null;
+    voiceModalMuqattaat = null;
+    if (voiceModalRef && !voiceModalRef.from && isMuqattaatAyah(voiceModalRef.surah, voiceModalRef.ayah)) {
+      const mi = muqattaatWordIndex(voiceModalCorrectText, voiceModalRef.surah);
+      const r = muqattaatCheck(quranWords(voiceModalCorrectText)[mi], recognition.lastWords, recognition.lastSamples);
+      if (r && !r.ok) voiceModalMuqattaat = { ...r, word: mi, kind: "muqattaat", sure: true };
+    }
     if (harakatChosen() && voiceModalRef && recognition.lastSamples) {
       voiceModalHarakat = checkHarakat(recognition.lastSamples, voiceModalRef).catch(() => null);
     }
@@ -6081,9 +6210,13 @@ async function stopVoiceModalRecording() {
   setVoiceMicState("idle");
   // The same text as before - the live tracking only ever guided; what is
   // graded is still the merged transcript, through diffRecitation.
-  const transcript = mergeMaddSplits(mergeDetachedConjunctions(voiceModalLiveTranscript.trim()), textWordSet(quranWords(voiceModalCorrectText)));
+  const merged = mergeMaddSplits(mergeDetachedConjunctions(voiceModalLiveTranscript.trim()), textWordSet(quranWords(voiceModalCorrectText)));
+  // Read as it was said: a going back to read again keeps only the reading
+  // after it (see foldRetakes).
+  const transcript = foldRetakes(voiceModalCorrectText, merged).text;
   if (voiceLive) voiceLive.stopped = true;
-  paintVoiceLive();
+  if (transcript && voiceLive) paintVoiceLiveVerdict(diffRecitation(voiceModalCorrectText, transcript));
+  else paintVoiceLive();
   if (!transcript) {
     document.getElementById("voice-status-text").textContent = "لم يُسمع شيء، حاول مرة أخرى.";
     return;
@@ -6127,6 +6260,10 @@ function startVoiceLive() {
     lowConfidence: false,
     stopped: false,
     slots: [],
+    extras: new Map(),      // words said that are not in the ayah, by the ayah word they came after (-1: before the first)
+    win: null,              // the model's current breath, to tell a new one
+    newBreath: false,
+    retakes: 0,
   };
   const box = document.getElementById("voice-live-words");
   const live = document.getElementById("voice-live");
@@ -6144,15 +6281,119 @@ function startVoiceLive() {
 
 function feedVoiceLive(interim) {
   if (!voiceLive) return;
+  voiceLiveRetake(interim);
   const st = newAlignState(voiceLive.flat, voiceLive.ayahStart, voiceLive.pointer, voiceLive.stumbles);
   alignLiveResult(st, voiceLive.stream, interim);
   voiceLive.pointer = st.pointer;
+  // Past the ayah's last word: what the model goes on hearing is not in it,
+  // and is shown struck through after it at once (the model's words are
+  // settled ones - the browser's engine is left to the verdict).
+  const v = voiceLive, last = v.flat.length - 1;
+  if (voiceModalRecognition instanceof QuranModelRecognition && v.pointer > last && last >= 0) {
+    const words = cleanReciteWords(interim, v.stream.textWords);
+    const win = voiceModalRecognition._winStart;
+    if (v.endWin == null) v.endWin = win;     // the breath the ayah ended in
+    let j = -1;
+    // In the breath it ended in, what follows its last word; in any breath
+    // after, all of it.
+    if (win === v.endWin) { for (let k = words.length - 1; k >= 0; k--) if (answerMatchesQuranWord(v.flat[last].w, words[k], HEARD)) { j = k; break; } }
+    if (j >= 0 || win !== v.endWin) {
+      const tail = words.slice(j + 1).filter((w) => normalizeArabic(w).length >= 2 && !v.flat.some((f) => answerMatchesQuranWord(f.w, w, HEARD)));
+      (v.tails || (v.tails = new Map())).set(win, tail);
+      const all = [...v.tails.values()].flat();
+      if (all.length) v.extras.set(last, all); else v.extras.delete(last);
+    }
+  }
   if (!(voiceModalRecognition instanceof QuranModelRecognition)) {
     const next = voiceLive.flat[voiceLive.pointer];
     setVoiceHearing(next ? hearingFromTail(next.w, interim) : 0, false);
   } else if (voiceLive.hearing && voiceLive.hearing.idx !== voiceLive.pointer) setVoiceHearing(0, false);
   if (voiceModalSessionConfidence.some((c) => typeof c === "number" && c > 0 && c < VOICE_LOW_CONFIDENCE)) voiceLive.lowConfidence = true;
   paintVoiceLive();
+}
+
+// Gone back to read it again. The model hears breath by breath: a new breath
+// that does not go on from where the reciter is, and whose first two words
+// are the ayah's further back, is the ayah (or its last words) said again -
+// the words from there are cleared and followed afresh, and from the ayah's
+// start the recording itself starts over (what the harakat check hears and
+// what the whole recitation is decoded from at the end).
+function voiceLiveRetake(interim) {
+  const v = voiceLive, rec = voiceModalRecognition;
+  if (!v || !(rec instanceof QuranModelRecognition)) return;
+  if (rec._winStart !== v.win) { v.win = rec._winStart; v.newBreath = true; }
+  if (!v.newBreath) return;
+  const words = cleanReciteWords(interim, v.stream.textWords);
+  if (words.length < 2) return;
+  v.newBreath = false;
+  if (v.pointer < 2 || reciteStep(v.flat, words, 0, v.pointer)) return;
+  let back = -1;
+  for (let i = v.pointer - 1; i >= 0; i--) {
+    const a = reciteStep(v.flat, words, 0, i);
+    if (a && reciteStep(v.flat, words, a.used, i + a.span)) { back = i; break; }
+  }
+  if (back < 0) return;
+  for (const k of [...v.stumbles]) if (k >= back) v.stumbles.delete(k);
+  for (const k of [...v.extras.keys()]) if (k >= back - 1) v.extras.delete(k);
+  v.endWin = null; v.tails = null;
+  v.pointer = back;
+  v.retakes++;
+  newAlignSession(v.stream);
+  v.stream.carry = [];
+  v.stream.extras = 0;
+  if (back === 0 && rec.restartFrom) rec.restartFrom(rec._winStart);
+  setVoiceHearing(0, false);
+}
+
+// Words said that are not in the ayah, as the model heard them between two of
+// its words (a breath heard whole): shown where they were said, at once.
+function voiceLiveExtras(extras) {
+  const v = voiceLive;
+  if (!v || v.stopped) return;
+  for (const ex of extras || []) {
+    const words = (ex.words || []).filter((w) => {
+      const n = normalizeArabic(w.text);
+      return n.length >= 2 && w.conf != null && w.conf >= RECITE_ADDED_CONF && w.end - w.start >= RECITE_ADDED_MIN &&
+        !v.flat.some((f) => answerMatchesQuranWord(f.w, w.text, HEARD));
+    }).map((w) => w.text);
+    if (!words.length || ex.after >= v.pointer) continue;
+    v.extras.set(ex.after, words);
+  }
+  paintVoiceLive();
+}
+
+// The verdict, drawn where the recitation was followed: what the live view
+// showed is only a guide, and the box above must never read clean over a
+// reading that failed. Every word of the ayah as the grading found it - said,
+// or not said (a red blank) - and every word said that is not in it, struck
+// through, where it was said.
+function paintVoiceLiveVerdict(diff) {
+  const v = voiceLive;
+  const box = document.getElementById("voice-live-words");
+  if (!v || !box) return;
+  v.stopped = true;
+  v.verdict = true;     // drawn from the grading: nothing live paints over it
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let k = 0;
+  box.innerHTML = diff.result.map((r) => {
+    if (r.extra) return `<span class="vl-word vl-extra">${esc(r.word)}</span>`;
+    const w = v.flat[k++];
+    return r.ok ? `<span class="vl-word vl-said">${esc(w ? w.w : r.word)}</span>` : `<span class="vl-word vl-missed"></span>`;
+  }).join("");
+  v.slots = [];
+  const total = v.flat.length, missed = diff.result.filter((r) => !r.ok && !r.extra).length;
+  const count = document.getElementById("voice-live-count");
+  if (count) {
+    const parts = [`<span class="vl-done">سُمعت ${total - missed} / ${total} كلمة</span>`];
+    if (missed) parts.push(`<span class="vl-c-missed">لم تُسمع ${missed}</span>`);
+    if (diff.extras) parts.push(`<span class="vl-c-extra">زيادة ${diff.extras}</span>`);
+    count.innerHTML = parts.join(" · ");
+  }
+  const note = document.getElementById("voice-live-note");
+  if (note) {
+    note.textContent = recitationPassed(diff) ? "هكذا سُمعت التلاوة كاملة." : "هكذا سُمعت التلاوة كاملة — المشطوب ليس من الآية، والفراغ الأحمر كلمة لم تُسمع.";
+    note.classList.remove("vl-uncertain");
+  }
 }
 
 // The voice window's word being said - the page's own rules (setReciteHearing).
@@ -6169,8 +6410,21 @@ function setVoiceHearing(p, paint = true) {
 
 function paintVoiceLive() {
   const v = voiceLive;
-  if (!v) return;
+  if (!v || v.verdict) return;
   const total = v.flat.length;
+  const box = document.getElementById("voice-live-words");
+  if (box) {
+    box.querySelectorAll(".vl-extra").forEach((el) => el.remove());
+    for (const [after, words] of [...v.extras.entries()].sort((a, b) => b[0] - a[0])) {
+      const at = v.slots[after + 1] || null;
+      for (const w of words) {
+        const el = document.createElement("span");
+        el.className = "vl-word vl-extra";
+        el.textContent = w;
+        box.insertBefore(el, at);
+      }
+    }
+  }
   v.slots.forEach((el, k) => {
     const hearing = k === v.pointer && v.hearing && v.hearing.idx === k;
     const state = k < v.pointer ? (v.stumbles.has(k) ? "missed" : "said") : hearing ? "hearing" : k === v.pointer && !v.stopped ? "next" : "waiting";
@@ -6188,7 +6442,9 @@ function paintVoiceLive() {
   if (!count) return;
   const parts = [`<span class="vl-done">سُمعت ${said} / ${total} كلمة</span>`];
   if (v.stumbles.size) parts.push(`<span class="vl-c-missed">تجاوزتَ ${v.stumbles.size}</span>`);
-  if (v.stream.extras) parts.push(`<span class="vl-c-extra">كلامٌ لم يطابق ${v.stream.extras}</span>`);
+  const extraN = v.stream.extras + [...v.extras.values()].reduce((n, w) => n + w.length, 0);
+  if (extraN) parts.push(`<span class="vl-c-extra">زيادة ${extraN}</span>`);
+  if (v.retakes) parts.push(`<span class="vl-c-again">أعدتَ القراءة</span>`);
   count.innerHTML = parts.join(" · ");
   const note = document.getElementById("voice-live-note");
   if (note) {
@@ -6269,24 +6525,30 @@ function verifyVoiceModal() {
     // or closing the modal on the way out would fail the round it just won.
     voiceModalFailedAttempt = false;
     voiceModalFailedDetail = null;
-    playSuccessSound();
-    showToast(randomEncouragement());
-    if (voiceModalOnSuccess) {
-      const cb = voiceModalOnSuccess;
-      const advance = () => { closeVoiceModal(); cb(accuracy); };
-      if (!harakat) setTimeout(advance, 900); // brief pause so the score is visible before advancing
-      else {
-        // A vowel to read over keeps the window open until the person
-        // has read it; none, and it moves on as before.
-        harakat.then((flags) => {
-          if (!flags || !flags.length) { setTimeout(advance, 900); return; }
-          const go = document.createElement("button");
-          go.className = "btn primary";
-          go.textContent = "تابع";
-          go.addEventListener("click", advance);
-          scoreArea.appendChild(go);
-        });
-      }
+    const cb = voiceModalOnSuccess;
+    const advance = cb ? () => { closeVoiceModal(); cb(accuracy); } : null;
+    const won = () => { playSuccessSound(); showToast(randomEncouragement()); };
+    const muq = voiceModalMuqattaat;
+    if (muq) {
+      // The letters read as a word: a clear error whatever the vowels were -
+      // read again, on the page of its own.
+      (harakat || Promise.resolve(null)).then((res) => {
+        playErrorSound();
+        openVoiceLahnPage({ sure: (res && res.sure) || [], box: res && res.box && res.sure && res.sure.length ? res.box : null,
+          extra: muqattaatBox(muq, quranWords(voiceModalCorrectText)[muq.word], voiceModalSamples) }, [muq], advance);
+      });
+    } else if (!harakat) { won(); if (advance) setTimeout(advance, 900); } // brief pause so the score is visible before advancing
+    else {
+      // How it was said decides the rest: nothing to say, and it moves on as
+      // before; something to say, and it is said on a page of its own - not
+      // under the result, where nobody scrolls to it - and a clear error
+      // (لحن جليّ: a letter or a word changed) is read again before going on.
+      harakat.then((res) => {
+        if (!res || !res.sure || !res.sure.length) { won(); if (advance) setTimeout(advance, 900); return; }
+        const jaliy = res.sure.filter((h) => LAHN_JALIY.has(h.kind) && !lahnDadZa(h));
+        if (jaliy.length) playErrorSound(); else won();
+        openVoiceLahnPage(res, jaliy, advance);
+      });
     }
   } else {
     playErrorSound();
@@ -6354,7 +6616,7 @@ function showVoiceHarakat(scoreArea, pending, samples) {
     if (!r) { box.remove(); return null; }
     // The audio does not fit the ayah closely enough to say how its words
     // were said (words missing, others in their place): no verdict on it.
-    if (r.skipped) { box.innerHTML = `<p class="muted">لم يُفحص النطق: التلاوة لا تطابق الآية بما يكفي للحكم على حروفها.</p>`; return []; }
+    if (r.skipped) { box.innerHTML = `<p class="muted">لم يُفحص النطق: التلاوة لا تطابق الآية بما يكفي للحكم على حروفها.</p>`; return { flags: [], sure: [] }; }
     const words = quranWords(text);
     // The ayah's own words, in order - not the extra ones heard among them.
     const spans = scoreArea.querySelectorAll(".vr-text .vr-word:not(.extra)");
@@ -6363,7 +6625,7 @@ function showVoiceHarakat(scoreArea, pending, samples) {
     (r.times || []).forEach((t, w) => { if (t && spans[w] && !r.flags.some((f) => f.word === w) && spans[w].classList.contains("ok")) spans[w].classList.add("verified"); });
     const cond = lahnConditionNote(r);
     const condHTML = cond ? `<p class="muted vr-harakat-cond">${cond}</p>` : "";
-    if (!r.flags.length) { box.innerHTML = `<p class="vr-harakat-ok">✓ الحروف والحركات: لم يُسمع فيها خطأ.</p>${condHTML}`; return []; }
+    if (!r.flags.length) { box.innerHTML = `<p class="vr-harakat-ok">✓ الحروف والحركات: لم يُسمع فيها خطأ.</p>${condHTML}`; return { flags: [], sure: [] }; }
     const list = [...sure, ...maybe];
     // One line to a word, naming every error in it.
     const item = (g) => {
@@ -6376,14 +6638,68 @@ function showVoiceHarakat(scoreArea, pending, samples) {
     const byWord = (fl) => groupLahnByWord(fl, (x) => x.word);
     for (const f of sure) if (spans[f.word]) spans[f.word].classList.add("harakat");
     for (const f of maybe) if (spans[f.word] && !spans[f.word].classList.contains("harakat")) spans[f.word].classList.add("maybe");
-    box.innerHTML = (sure.length ? `<p class="vr-harakat-title">أخطاء اللحن <small class="muted">(تجريبي — لا يغيّر الدرجة)</small></p><ul>${byWord(sure).map(item).join("")}</ul>` : "") +
+    box.innerHTML = (sure.length ? `<p class="vr-harakat-title">أخطاء اللحن</p><ul>${byWord(sure).map(item).join("")}</ul>` : "") +
       (maybe.length ? `<p class="vr-harakat-title maybe">يحتاج أن تسمعه <small class="muted">— محتمل، غير مؤكَّد</small></p><ul>${byWord(maybe).map(item).join("")}</ul>` : "") + condHTML;
     box.querySelectorAll(".lahn-play").forEach((btn) => btn.addEventListener("click", () => {
       const f = list[+btn.dataset.i], t = r.times[f.word];
       playLahnClip({ samples, t0: t[0], t1: t[1] });
     }));
-    return sure;
+    return { flags: r.flags, sure, box };
   });
+}
+
+// The page after a reading whose words were all right but whose saying was
+// not: in the same window, in place of everything else on it. A clear error
+// (لحن جليّ) is read again - there is no going on past it - and a vowel only
+// is pointed out, with «تابع».
+function openVoiceLahnPage(res, jaliy, advance) {
+  const modal = document.querySelector("#voice-modal-overlay .voice-modal");
+  const page = document.getElementById("voice-lahn-page");
+  if (!modal || !page) return;
+  const clear = jaliy.length > 0;
+  page.innerHTML = `<div class="vlp-head${clear ? " jaliy" : ""}">
+      <span class="vlp-icon" aria-hidden="true">${clear ? "!" : "✓"}</span>
+      <h3>${clear ? "لحنٌ جليّ — أعد قراءة الآية" : "الكلمات صحيحة، وفي النطق ملاحظات"}</h3>
+      <p>${clear ? "كلماتك صحيحة، لكنّ في قراءتك ما يغيّر اللفظ: حرفًا مكان حرف، أو ما يُسقط حرفًا أو يزيده. اسمع موضعه، ثم أعد قراءة الآية صحيحةً لتنتقل."
+        : "اسمع كل موضع وانتبه له في قراءتك القادمة — لا يغيّر هذا الدرجة."}</p>
+    </div>`;
+  if (res.extra) page.appendChild(res.extra);
+  if (res.box) { res.box.classList.add("vlp-list"); page.appendChild(res.box); }
+  const actions = document.createElement("div");
+  actions.className = "vlp-actions";
+  const btn = (label, cls, fn) => {
+    const b = document.createElement("button");
+    b.className = `btn ${cls}`;
+    b.textContent = label;
+    b.addEventListener("click", fn);
+    actions.appendChild(b);
+  };
+  const again = () => { closeVoiceLahnPage(); startVoiceModalRecording(); };
+  if (clear) btn("أعد قراءة الآية", "primary", again);
+  else {
+    if (advance) btn("تابع", "primary", advance);
+    else btn("إغلاق", "primary", closeVoiceModal);
+    btn("أعد القراءة", "", again);
+  }
+  page.appendChild(actions);
+  modal.classList.add("lahn-mode");
+  page.classList.remove("hidden");
+  page.scrollTop = 0;
+}
+function muqattaatBox(f, word, samples) {
+  const box = document.createElement("div");
+  box.className = "vr-harakat vlp-list";
+  box.innerHTML = `<p class="vr-harakat-title">أخطاء اللحن</p><ul><li><b>${word}</b> <span class="lahn-kind">${LAHN_KIND.muqattaat}</span> ${harakatNote(f, word)}${
+    samples ? ` <button class="lahn-play" aria-label="اسمع قراءتك">▶</button>` : ""}</li></ul>`;
+  const play = box.querySelector(".lahn-play");
+  if (play) play.addEventListener("click", () => playLahnClip({ samples, t0: f.t0, t1: f.t1 }));
+  return box;
+}
+function closeVoiceLahnPage() {
+  const modal = document.querySelector("#voice-modal-overlay .voice-modal");
+  const page = document.getElementById("voice-lahn-page");
+  if (modal) modal.classList.remove("lahn-mode");
+  if (page) { page.innerHTML = ""; page.classList.add("hidden"); }
 }
 
 // The mic button toggles: first tap starts listening, second tap stops it
@@ -8719,7 +9035,59 @@ let reciteAlertKey = "";
 // waits there until the ayah is read right (or the reciter says it was).
 // The vowels are only pointed out. Held: { ai, gate, idxs (the words to read
 // right), snap (the page as it was, for «قراءتي صحيحة»), attempts }.
-const LAHN_JALIY = new Set(["letter", "letterFar", "del", "shadda", "madd", "lengthen"]);
+const LAHN_JALIY = new Set(["letter", "letterFar", "del", "shadda", "madd", "lengthen", "muqattaat"]);
+
+// ── الحروف المقطّعة ─────────────────────────────────────────────────────
+// «الٓمٓ» is read by the names of its letters - ألِفْ لامْ ميمْ, the لام and
+// the ميم held six counts - never as the word «أَلَمْ». Both are written «الم»
+// by the model, so the words cannot tell them apart; how long it took can:
+// «أَلَمْ» is said in under half a second (0.36-0.45 s, three reciters), the
+// letters in four (3.8-4.1 s). Each letter has the least it can take read
+// right, quick (حدر): a letter held six counts (لامْ ميمْ صادْ ...) 0.75 s,
+// one of two (حا يا طا ها را) and ألِفْ 0.3 s; read in less than 45% of
+// that, it was read as a word.
+const MUQATTAAT_SURAHS = new Set([2, 3, 7, 10, 11, 12, 13, 14, 15, 19, 20, 26, 27, 28, 29, 30, 31, 32, 36, 38, 40, 41, 42, 43, 44, 45, 46, 50, 68]);
+const MUQATTAAT_LONG = new Set(["ل", "م", "ن", "ق", "ص", "ع", "س", "ك"]);
+const MUQATTAAT_NAMES = { "ا": "ألِفْ", "ل": "لامْ", "م": "ميمْ", "ص": "صادْ", "ر": "را", "ك": "كافْ", "ه": "ها", "ي": "يا", "ع": "عَيْنْ", "ط": "طا", "س": "سينْ", "ح": "حا", "ق": "قافْ", "ن": "نونْ" };
+function isMuqattaatAyah(surah, ayah) { return (ayah === 1 && MUQATTAAT_SURAHS.has(+surah)) || (+surah === 42 && ayah === 2); }
+// The letters' word in an ayah's text: its first, after the basmala the app
+// writes before a surah's first ayah.
+function muqattaatWordIndex(text, surah) {
+  const w = quranWords(text);
+  const b = ["بسم", "الله", "الرحمن", "الرحيم"];
+  return +surah !== 1 && w.length > 4 && b.every((x, k) => normalizeArabic(w[k]) === normalizeArabic(x)) ? 4 : 0;
+}
+function muqattaatSpelled(word) { return [...normalizeArabic(word)].map((c) => MUQATTAAT_NAMES[c] || c).join(" "); }
+// Where the voice stops, from sample `from` on: the end of the last sound
+// before a quiet of a third of a second (the model's own word ends are where
+// its letters peak - «صٓ» held for a second ends, to it, at 0.4 s).
+function speechEndAfter(x, from) {
+  const F = 320, quiet = Math.round(0.35 * QM_RATE / F);
+  const rms = (a) => { let e = 0; const z = Math.min(x.length, a + F); for (let i = a; i < z; i++) e += x[i] * x[i]; return Math.sqrt(e / Math.max(1, z - a)); };
+  let peak = 0;
+  for (let a = from; a < Math.min(x.length, from + 0.6 * QM_RATE); a += F) peak = Math.max(peak, rms(a));
+  const th = Math.max(0.004, peak * 0.12);
+  let last = from, run = 0;
+  for (let a = from; a < x.length; a += F) {
+    if (rms(a) > th) { last = a + F; run = 0; } else if (++run >= quiet) break;
+  }
+  return last;
+}
+// The first word of a muqatta'at ayah, found among words timed by the model
+// in samples x: null when not found, else whether it was read right - its
+// length, from where it begins to where the next word does or the voice stops.
+function muqattaatCheck(word, words, x) {
+  if (!word || !words || !words.length) return null;
+  const k = words.findIndex((w) => answerMatchesQuranWord(word, w.text, HEARD) || normalizeArabic(w.text) === normalizeArabic(word));
+  if (k < 0) return null;
+  const w = words[k];
+  let end = Math.max(w.end, x ? speechEndAfter(x, w.start) : w.end);
+  if (words[k + 1]) end = Math.min(end, Math.max(w.end, words[k + 1].start));
+  const dur = (end - w.start) / QM_RATE;
+  const need = [...normalizeArabic(word)].reduce((t, c) => t + (MUQATTAAT_LONG.has(c) ? 0.75 : 0.3), 0);
+  if (!(dur > 0) || dur >= 0.45 * need) return { ok: true, dur, t0: w.start / QM_RATE, t1: end / QM_RATE };
+  return { ok: false, dur, need, t0: w.start / QM_RATE, t1: Math.max(end / QM_RATE, w.start / QM_RATE + 0.4), spell: muqattaatSpelled(word) };
+}
 let reciteHold = null;
 let reciteGen = 0;            // bumped on every going back: what was heard before it is stale
 let reciteHeldErrors = [];    // what held the page, and whether it was then read right
@@ -8774,6 +9142,7 @@ function reciteMemorizedSpan(surah) {
 
 function reciteItemsForScope(scope) {
   if (scope.kind === "all") return memorizedAyahsInOrder();
+  if (scope.kind === "anywhere") return scope.items || [];
   const whole = reciteSurahTextCache[scope.surah];
   const memorized = memorizedAyahsInOrder((i) => i.surah === scope.surah);
   const name = (memorized[0] && memorized[0].surahName) || surahDisplayName(scope.surah);
@@ -8865,6 +9234,7 @@ function reciteAyahsRead() {
 // Reading half a surah and losing it to a stray back press is the one thing
 // this page could do that would make it not worth opening.
 function reciteBackPressed() {
+  if (seek) { closeReciteSeek(); showReciteSetup(); return; }
   const body = document.getElementById("recite-body");
   const onPage = body && !body.classList.contains("hidden");
   if (!onPage) { closeReciteSession(); return; }
@@ -8898,6 +9268,7 @@ function askToKeepRecitePlace() {
 }
 
 function closeReciteSession() {
+  closeReciteSeek();
   stopReciteListening();
   document.getElementById("recite-overlay").classList.add("modal-closed");
   clearTimeout(reciteTurnTimer);
@@ -8925,6 +9296,7 @@ function closeReciteSession() {
 }
 
 function showReciteSetup() {
+  closeReciteSeek();
   document.getElementById("recite-overlay").classList.remove("recite-done");
   const title = document.getElementById("recite-title");
   if (title) title.textContent = "التسميع";
@@ -8942,6 +9314,18 @@ function renderReciteScope() {
   const surahs = recitableSurahs();
   const all = memorizedAyahsInOrder().length;
   box.innerHTML = "";
+
+  // First, and new: begin anywhere, and the page finds where (openReciteSeek).
+  const any = document.createElement("button");
+  any.type = "button";
+  any.className = `recite-scope-any${reciteScope.kind === "anywhere" ? " active" : ""}`;
+  any.innerHTML = `<span class="rsa-new">جديد</span><span class="rsa-icon" aria-hidden="true">✦</span>
+    <span class="rsa-text"><span class="rsa-name">من أي موضع</span><span class="rsa-sub">ابدأ القراءة، وأعرف أنا السورة والآية</span></span>`;
+  any.addEventListener("click", () => {
+    reciteScope = { kind: "anywhere", items: null, surah: null, from: null, to: null };
+    renderReciteScope();
+  });
+  box.appendChild(any);
 
   const addBtn = (label, sub, active, onClick) => {
     const b = document.createElement("button");
@@ -8993,6 +9377,15 @@ function renderReciteScope() {
 
 function updateReciteCount() {
   const el = document.getElementById("recite-count");
+  const startBtn = document.getElementById("btn-recite-start");
+  if (reciteScope.kind === "anywhere") {
+    el.textContent = "";
+    startBtn.disabled = false;
+    startBtn.textContent = "ابدأ";
+    document.getElementById("recite-resume").classList.add("hidden");
+    return;
+  }
+  startBtn.textContent = "ابدأ من أوّلها";
   const items = reciteItemsForScope(reciteScope);
   const words = items.reduce((n, i) => n + quranWords(i.text).length, 0);
   el.textContent = items.length
@@ -9019,6 +9412,316 @@ function updateReciteCount() {
     resume.appendChild(btn);
   }
 }
+
+// ── «من أي موضع» ─────────────────────────────────────────────────────────
+//
+// The reciter starts reading from memory, anywhere; the page finds where. What
+// is heard is matched against all 6236 ayahs (data/quran-text.json, fetched
+// the first time and kept by the service worker), and once one place stands
+// out - or a short list of the places an ayah repeats - it is shown, and the
+// recite page opens there and goes on with him, ayah by ayah, with everything
+// it does on any page.
+//
+// The match: every word heard votes, where it occurs, for the place the
+// reading would have begun (a word rare in the Quran votes more than «من»),
+// and the few places with the most votes are aligned with what was heard
+// word by word. The place is the one most of the words follow, by a clear
+// margin; the same words in more than one place (an ayah that repeats, as
+// «فَبِأَىِّ ءَالَآءِ رَبِّكُمَا تُكَذِّبَانِ») are offered as a list - or settled
+// by reading on, since what came before them is heard too.
+let quranText = null;          // { counts, names, rev, pages, juz, t, first[s], ayahOf[g], wordAt[g], words, index }
+let quranTextLoading = null;
+function loadQuranText() {
+  if (quranText) return Promise.resolve(quranText);
+  if (quranTextLoading) return quranTextLoading;
+  quranTextLoading = fetch("/data/quran-text.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((d) => {
+    const first = [], ayahOf = [], wordAt = [], words = [], index = new Map();
+    let ai = 0;
+    d.counts.forEach((n, si) => {
+      first[si + 1] = ai;
+      for (let k = 0; k < n; k++, ai++) {
+        const ws = quranWords(d.t[ai]);
+        // The basmala the text writes before a surah's first ayah is not
+        // where anyone is: it opens 113 of them.
+        let from = 0;
+        if (k === 0 && si !== 0 && ws.length > 4 && normalizeArabic(ws.slice(0, 4).join(" ")) === BISMILLAH_NORMALIZED) from = 4;
+        for (let wi = from; wi < ws.length; wi++) {
+          const w = normalizeArabic(ws[wi]);
+          if (!w) continue;
+          const g = words.length;
+          words.push(w); ayahOf.push(ai); wordAt.push(wi);
+          let list = index.get(w);
+          if (!list) index.set(w, (list = []));
+          list.push(g);
+        }
+      }
+    });
+    quranText = { ...d, first, ayahOf, wordAt, words, index };
+    return quranText;
+  });
+  quranTextLoading.catch(() => { quranTextLoading = null; });
+  return quranTextLoading;
+}
+// The surah's name as a list writes it: «البقرة», not «سورة البقرة».
+function seekSurahName(s) { return plainSurahName(quranText.names[s - 1]).replace(/^سورة\s+/, ""); }
+function quranAyahRef(ai) {
+  const q = quranText;
+  let s = 1;
+  while (s < 114 && q.first[s + 1] <= ai) s++;
+  return { surah: s, ayah: ai - q.first[s] + 1 };
+}
+// Two words the same for the search: equal as normalizeArabic writes them, or
+// one letter apart in a long word (the model's spelling and the rasm's).
+function seekSame(a, b) {
+  if (a === b) return true;
+  if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1) return false;
+  return voiceWordsNear(a, b) && (a.length >= 5 || a[0] === b[0]);
+}
+// What was heard (words, normalized), matched: { places: [{ start, end, matched, ai, wi }], sure }.
+// `end` is the place of the last word heard that matched, in the Quran's words.
+function seekQuran(heard, exclude) {
+  const q = quranText;
+  const H = heard.slice(-40);
+  const n = H.length;
+  if (!q || n < 2) return { places: [], sure: false };
+  const votes = new Map();
+  H.forEach((w, j) => {
+    const occ = q.index.get(w);
+    if (!occ || occ.length > 2500) return;
+    const weight = 1 / Math.log2(2 + occ.length);
+    for (const g of occ) { const a = g - j; votes.set(a, (votes.get(a) || 0) + weight); }
+  });
+  // The best beginnings, a word or two either way taken as one.
+  const ranked = [...votes.entries()].map(([a, v]) => [a, v + 0.5 * ((votes.get(a - 1) || 0) + (votes.get(a + 1) || 0))])
+    .sort((x, y) => y[1] - x[1]).slice(0, 60);
+  const seen = new Set(), places = [];
+  for (const [a] of ranked) {
+    // Aligned word by word over a stretch a little wider than what was heard.
+    const lo = Math.max(0, a - 3), hi = Math.min(q.words.length, a + n + 6);
+    const G = q.words.slice(lo, hi), m = G.length;
+    const dp = Array.from({ length: n + 1 }, () => new Int16Array(m + 1));
+    for (let i = 1; i <= n; i++) for (let k = 1; k <= m; k++) {
+      dp[i][k] = seekSame(H[i - 1], G[k - 1]) ? dp[i - 1][k - 1] + 1 : Math.max(dp[i - 1][k], dp[i][k - 1]);
+    }
+    const matched = dp[n][m];
+    // Where the match runs: its first and last word.
+    let i = n, k = m, end = -1, start = -1;
+    while (i > 0 && k > 0) {
+      if (seekSame(H[i - 1], G[k - 1]) && dp[i][k] === dp[i - 1][k - 1] + 1) { if (end < 0) end = lo + k - 1; start = lo + k - 1; i--; k--; }
+      else if (dp[i - 1][k] >= dp[i][k - 1]) i--; else k--;
+    }
+    if (end < 0 || seen.has(end)) continue;
+    seen.add(end);
+    if (exclude && exclude.has(q.ayahOf[end])) continue;
+    places.push({ start, end, matched, ai: q.ayahOf[end], wi: q.wordAt[end] });
+  }
+  places.sort((x, y) => y.matched - x.matched || (x.end - x.start) - (y.end - y.start));
+  if (!places.length) return { places, sure: false };
+  const best = places[0];
+  // The same words in another place: as many matched, over the same words.
+  const text = (p) => q.words.slice(p.start, p.end + 1).join(" ");
+  const ties = places.filter((p) => p.matched === best.matched && text(p) === text(best));
+  const other = places.find((p) => !ties.includes(p));
+  const need = Math.max(4, Math.ceil(0.6 * Math.min(n, 12)));
+  const sure = best.matched >= need && (!other || other.matched <= best.matched - 2);
+  return { places: ties, best, sure, need };
+}
+
+let seek = null;   // the search under way: { rec, breaths, base, words, found, timer, exclude, gen }
+
+function openReciteSeek() {
+  const overlay = document.getElementById("recite-overlay");
+  overlay.classList.remove("recite-done");
+  document.getElementById("recite-setup").classList.add("hidden");
+  document.getElementById("recite-body").classList.add("hidden");
+  document.getElementById("recite-actions").classList.add("hidden");
+  document.getElementById("recite-summary").classList.add("hidden");
+  document.getElementById("recite-position").textContent = "";
+  const title = document.getElementById("recite-title");
+  if (title) title.textContent = "من أي موضع";
+  document.getElementById("recite-seek").classList.remove("hidden");
+  seek = { rec: null, breaths: new Map(), base: "", words: [], found: null, timer: null, exclude: new Set(), gen: (seek ? seek.gen : 0) + 1, heardAtFound: 0 };
+  showSeekListening();
+  const count = document.getElementById("seek-count");
+  count.textContent = "يُجهَّز نصّ المصحف…";
+  loadQuranText().then(() => {
+    if (!seek) return;
+    count.textContent = `أبحث في ${quranText.t.length} آية…`;
+  }).catch(() => {
+    if (seek) count.textContent = "تعذّر تنزيل نصّ المصحف — تحقّق من الاتصال وحاول مجددًا.";
+  });
+  startSeekListening();
+}
+
+function showSeekListening() {
+  document.getElementById("seek-listen").classList.remove("hidden");
+  document.getElementById("seek-found").classList.add("hidden");
+  document.getElementById("seek-heard").innerHTML = "";
+  document.getElementById("seek-prog").style.width = "0%";
+}
+
+function startSeekListening() {
+  if (!seek) return;
+  stopSeekRecognition();
+  const rec = createVoiceRecognitionInstance();
+  // Nothing expected: what is heard is written as it is.
+  rec.expected = "";
+  seek.rec = rec;
+  const mine = (fn) => (e) => { if (seek && seek.rec === rec) fn(e); };
+  const model = rec instanceof QuranModelRecognition;
+  rec.onaudiostart = mine(() => setSeekMic("listening"));
+  rec.onresult = mine((e) => {
+    let text = "";
+    for (let i = 0; i < e.results.length; i++) text += " " + ((e.results[i][0] && e.results[i][0].transcript) || "");
+    // The model sends a breath at a time, each window in place of the last.
+    if (model) seek.breaths.set(rec._winStart, text.trim());
+    else seek.session = text.trim();
+    seekHeard();
+  });
+  rec.onerror = mine((e) => {
+    if (e.error === "aborted") return;
+    if (VOICE_FATAL_ERRORS.has(e.error)) { setSeekMic("idle"); document.getElementById("seek-count").textContent = `تعذّر الاستماع (${e.error}).`; seek.rec = null; }
+  });
+  rec.onend = mine(() => {
+    // The browser's engine ends at a pause: what it heard is kept, and it
+    // listens on.
+    if (!model) { seek.base += " " + (seek.session || ""); seek.session = ""; try { rec.start(); } catch (err) { /* restarted below */ } }
+  });
+  setSeekMic("resuming");
+  try { rec.start(); } catch (e) { setSeekMic("idle"); }
+  const searching = `أبحث في ${quranText ? quranText.t.length : 6236} آية…`;
+  showQuranModelDownload((t) => { if (seek && seek.rec === rec) document.getElementById("seek-count").textContent = t; }, searching);
+}
+function stopSeekRecognition() {
+  if (!seek || !seek.rec) return;
+  const rec = seek.rec;
+  seek.rec = null;
+  rec.onresult = rec.onerror = rec.onend = rec.onaudiostart = null;
+  try { rec.abort(); } catch (e) { /* gone */ }
+  setSeekMic("idle");
+}
+function closeReciteSeek() {
+  if (!seek) return;
+  clearTimeout(seek.timer);
+  stopSeekRecognition();
+  seek = null;
+  const el = document.getElementById("recite-seek");
+  if (el) el.classList.add("hidden");
+}
+function setSeekMic(mode) {
+  const btn = document.getElementById("btn-seek-mic");
+  if (!btn) return;
+  btn.classList.toggle("listening", mode === "listening");
+  btn.classList.toggle("resuming", mode === "resuming");
+  btn.setAttribute("aria-label", mode === "idle" ? "ابدأ الاستماع" : "أوقف الاستماع");
+}
+
+// What has been heard so far, searched.
+function seekHeard() {
+  if (!seek) return;
+  const text = [seek.base, ...seek.breaths.values(), seek.session || ""].join(" ");
+  seek.words = text.split(/\s+/).map((w) => normalizeArabic(w)).filter((w) => w.length >= 1);
+  clearTimeout(seek.searchTimer);
+  seek.searchTimer = setTimeout(runSeek, 120);
+}
+function runSeek() {
+  if (!seek || !quranText) return;
+  const r = seekQuran(seek.words, seek.exclude);
+  seek.last = r;
+  const heardEl = document.getElementById("seek-heard");
+  const prog = document.getElementById("seek-prog");
+  if (r.best) {
+    // As the Mushaf writes it: the words matched in full, a few after them faint.
+    const q = quranText;
+    const from = Math.max(r.best.start, r.best.end - 8);
+    const said = [];
+    for (let g = from; g <= r.best.end; g++) said.push(quranWords(q.t[q.ayahOf[g]])[q.wordAt[g]]);
+    heardEl.innerHTML = `<b>${said.join(" ")}</b>…`;
+    // Full only once the place is known.
+    prog.style.width = `${r.sure ? 100 : Math.min(85, Math.round(85 * r.best.matched / r.need))}%`;
+  } else {
+    heardEl.textContent = seek.words.length ? "…" : "";
+    prog.style.width = "0%";
+  }
+  if (seek.found) {
+    // Reading on after the place was found: it is followed, and the page
+    // opens there of itself (see showSeekFound).
+    if (r.sure && r.places.length === 1 && r.best.ai >= seek.found.ai) seek.found.latest = r.best;
+    return;
+  }
+  if (r.sure) showSeekFound(r);
+}
+
+function showSeekFound(r) {
+  const q = quranText;
+  const best = r.best;
+  seek.found = { ...best, latest: best, places: r.places };
+  seek.heardAtFound = seek.words.length;
+  document.getElementById("seek-listen").classList.add("hidden");
+  const box = document.getElementById("seek-found");
+  box.classList.remove("hidden");
+  const { surah, ayah } = quranAyahRef(best.ai);
+  const words = quranWords(q.t[best.ai]);
+  const name = seekSurahName(surah);
+  document.getElementById("seek-band").innerHTML = `<span class="msm-side">آياتها ${toArabicNumber(q.counts[surah - 1])}</span><span class="msm-name">${q.names[surah - 1]}</span><span class="msm-side">${q.rev[surah - 1] ? "مدنية" : "مكية"}</span>`;
+  const saidTo = best.wi + 1;
+  const start = surah !== 1 && ayah === 1 && words.length > 4 && normalizeArabic(words.slice(0, 4).join(" ")) === BISMILLAH_NORMALIZED ? 4 : 0;
+  const rest = words.slice(saidTo, saidTo + 8);
+  document.getElementById("seek-ayah").innerHTML = `<span class="said">${words.slice(start, saidTo).join(" ")}</span> <span class="rest">${rest.join(" ")}${words.length > saidTo + 8 ? "…" : ""}</span> <span class="seek-num">${toArabicNumber(ayah)}</span>`;
+  const juz = q.juz[best.ai], page = q.pages[best.ai];
+  document.getElementById("seek-meta").textContent = `${name} · الآية ${toArabicNumber(ayah)} · الجزء ${toArabicNumber(juz)} · الصفحة ${toArabicNumber(page)}`;
+  // An ayah that repeats: where else it is.
+  const cands = document.getElementById("seek-cands");
+  if (r.places.length > 1) {
+    cands.innerHTML = `<p class="seek-cands-lead">إن تشابه الموضع (آيةٌ تتكرّر):</p>` + r.places.slice(0, 6).map((p, i) => {
+      const at = quranAyahRef(p.ai);
+      const ws = quranWords(q.t[p.ai]);
+      return `<button type="button" class="seek-cand" data-i="${i}"><b>${seekSurahName(at.surah)} · ${toArabicNumber(at.ayah)}</b><span>${ws.slice(0, 4).join(" ")}…</span></button>`;
+    }).join("");
+    cands.querySelectorAll(".seek-cand").forEach((b) => b.addEventListener("click", () => goReciteFromSeek(r.places[+b.dataset.i])));
+    cands.classList.remove("hidden");
+  } else { cands.innerHTML = ""; cands.classList.add("hidden"); }
+  // Reading on: the page opens of itself after three seconds - only if he
+  // did read on, and only where there was one place to open.
+  const ring = document.getElementById("seek-ring");
+  ring.classList.remove("run"); void ring.offsetWidth; ring.classList.add("run");
+  clearTimeout(seek.timer);
+  const gen = seek.gen;
+  seek.timer = setTimeout(() => {
+    if (!seek || seek.gen !== gen || !seek.found) return;
+    if (seek.found.places.length === 1 && seek.words.length > seek.heardAtFound) goReciteFromSeek(seek.found.latest);
+  }, 3000);
+}
+
+// The page, opened at the place found: from the word after the last one heard
+// in it, on to the end of its surah (and on into the next where little of it
+// is left), the words before written as said.
+function goReciteFromSeek(place) {
+  if (!seek || !quranText || !place) return;
+  const q = quranText;
+  const items = [];
+  const startAi = place.ai;
+  const { surah } = quranAyahRef(startAi);
+  const surahEnd = q.first[surah] + q.counts[surah - 1];
+  let end = Math.min(surahEnd, startAi + 300);
+  if (end - startAi < 20 && surah < 114) end = Math.min(q.first[surah + 1] + q.counts[surah], startAi + 300);
+  for (let ai = startAi; ai < end; ai++) {
+    const at = quranAyahRef(ai);
+    const key = `${at.surah}:${at.ayah}`;
+    const mine = state.ayahs[key];
+    items.push(mine && mine.text ? mine : { surah: at.surah, ayah: at.ayah, surahName: q.names[at.surah - 1], text: q.t[ai], page: q.pages[ai], juz: q.juz[ai], globalNumber: ai + 1, notInPlan: true });
+  }
+  const fromWord = place.wi + 1;
+  closeReciteSeek();
+  reciteScope = { kind: "anywhere", items, surah: null, from: null, to: null };
+  startRecitePage({ fromWord });
+  // Listening at once: he is reading. What he says while the microphone opens
+  // again is not marked as passed over (reciteForgive).
+  reciteForgive = { from: recitePointer, to: recitePointer + 6 };
+  startReciteListening();
+}
+let reciteForgive = null;
+function toArabicNumber(n) { return String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[d]); }
 
 function recitePageOf(surah, ayah) {
   const list = reciteSurahTextCache[surah] || surahAyahsCache[surah];
@@ -9055,6 +9758,7 @@ function saveRecitePlace() {
 // no result to show, so «أنهِ واعرض النتيجة» waits.
 let reciteSessionStart = 0;
 function startRecitePage(opts) {
+  reciteForgive = null;
   const items = reciteItemsForScope(reciteScope);
   if (!items.length) return;
   recitePlan = items.map((i) => ({
@@ -9105,6 +9809,13 @@ function startRecitePage(opts) {
     const at = recitePlan.findIndex((a) => (fromKey ? a.key === fromKey : a.ayah === fromAyah));
     if (at > 0) recitePointer = reciteAyahStart[at];
     // Recited on an earlier evening: not listened to again.
+    reciteChecked = recitePointer;
+    reciteBreathStart = recitePointer;
+  }
+  // Begun in the middle of an ayah (found where the reciter was, «من أي
+  // موضع»): the words he had said stand written.
+  if (opts && opts.fromWord > 0 && reciteFlat.length) {
+    recitePointer = Math.min(reciteFlat.length - 1, opts.fromWord);
     reciteChecked = recitePointer;
     reciteBreathStart = recitePointer;
   }
@@ -10297,6 +11008,13 @@ function feedReciteSession(interimText) {
   st.gate = reciteHold ? reciteHold.gate : null;
   alignLiveResult(st, reciteStream, interimText);
   recitePointer = st.pointer;
+  // Opened at a place found while the reciter read on: what he said while
+  // the microphone opened again was not heard, not passed over.
+  if (reciteForgive) {
+    for (let k = reciteForgive.from; k < reciteForgive.to; k++) if (reciteStumbles.delete(k)) (st.cleared || (st.cleared = [])).push(k);
+    if (st.cleared) { st.skipped = 0; st.skippedFrom = null; }
+    if (recitePointer >= reciteForgive.to) reciteForgive = null;
+  }
   // A word marked as passed over and then heard after all (a window that
   // opened past «ٱهْدِنَا», then the whole breath with it) is far behind the
   // place being painted: it is drawn again here, or it stays a red blank on a
@@ -10557,7 +11275,7 @@ function openReciteRecognition() {
   // A breath heard to its end: its words are listened to for their letters
   // and vowels.
   recognition.onextras = mine((x) => reciteCheckAdded(x.extras, x.base));
-  recognition.onphrase = mine((p) => { reciteHoldOnStumbles(); checkReciteBreath(p.to); if (reciteEndWaiting) reciteEndSettle(); });
+  recognition.onphrase = mine((p) => { reciteHoldOnStumbles(); reciteCheckMuqattaat(p, recognition); checkReciteBreath(p.to); if (reciteEndWaiting) reciteEndSettle(); });
   // The model's words not yet settled: the next one is drawn as it is said.
   recognition.onhearing = mine((pending) => {
     const next = reciteFlat[recitePointer];
@@ -10760,6 +11478,27 @@ function reciteHoldable(h) {
   if (h.idx === e - 1 && h.ai + 1 < recitePlan.length && lahnAtJoin(h, word, true) && reciteJoinedToNext(h.ai, false) !== false) return false;
   if (h.idx === s && h.ai > 0 && lahnAtJoin(h, word, false) && reciteJoinedToNext(h.ai - 1, false) !== false) return false;
   return true;
+}
+// A muqatta'at ayah's letters, read as a word (see muqattaatCheck): a clear
+// error, held for like one - the ayah is read again. Judged once its first
+// word is written and the breath it was said in has ended; read right, the
+// word counts as listened to (what lets a hold on it go).
+function reciteCheckMuqattaat(p, rec) {
+  if (!reciteCanHold() || !p || !p.words) return;
+  for (let ai = 0; ai < recitePlan.length; ai++) {
+    const a = recitePlan[ai];
+    if (!isMuqattaatAyah(a.surah, a.ayah)) continue;
+    let k = reciteAyahStart[ai];
+    while (k < reciteFlat.length && reciteFlat[k].ai === ai && reciteIsBasmalaWord(k)) k++;
+    if (!reciteFlat[k] || reciteFlat[k].ai !== ai || k >= recitePointer || reciteWordTime[k] || reciteStumbles.has(k)) continue;
+    if (reciteHeldErrors.some((e) => e.idx === k && e.kind === "muqattaat" && !e.corrected) && !(reciteHold && reciteHold.ai === ai)) continue;
+    const samples = rec._since(p.from, p.to);
+    const r = muqattaatCheck(reciteFlat[k].w, p.words, samples);
+    if (!r) continue;
+    if (r.ok) { reciteWordTime[k] = [p.from / QM_RATE + r.t0, p.from / QM_RATE + r.t1]; reciteVerified.add(k); paintSlot(k); reciteMaybeReleaseHold(); continue; }
+    reciteHoldAyah(ai, { flags: [{ idx: k, ai, word: reciteFlat[k].wi, kind: "muqattaat", sure: true, spell: r.spell, clip: { samples, t0: r.t0, t1: r.t1 }, at: p.from / QM_RATE + r.t0 }] });
+    return;
+  }
 }
 function reciteJudgeHold(ai) {
   if (!reciteCanHold()) return;
@@ -11162,6 +11901,7 @@ const VOWEL_STATE = { "َ": "مفتوحةً", "ُ": "مضمومةً", "ِ": "م�
 const LAHN_KIND = {
   letter: "إبدال حرف", letterFar: "إبدال حرف", del: "حذف حرف", shadda: "ترك الشدّة", vowelIns: "تحريك ساكن",
   vowel: "تغيير حركة", drop: "حذف حركة", madd: "قصر المدّ", lengthen: "مدّ حركة قصيرة",
+  muqattaat: "الحروف المقطّعة",
 };
 const ORDINAL = ["", "الأوّل", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر"];
 // Words the riwayat read differently, where a check on Hafs's reading marks
@@ -11183,6 +11923,7 @@ function harakatNoteBody(f) {
   const L = f.letter || "";
   const long = { "َ": "ا", "ُ": "و", "ِ": "ي" };
   switch (f.kind) {
+    case "muqattaat": return `قرأتَها كلمةً واحدة، وهي حروفٌ تُقرأ بأسمائها: «${f.spell || ""}» — مع مدّ ستّ حركات حيث يُمدّ`;
     case "letter": case "letterFar": {
       // Two letters heard nearly as well (ز and ظ for a ص): both are named,
       // since which of the two it was is more than the audio can tell.
@@ -11314,7 +12055,7 @@ function hideReciteFix() {
 }
 
 // The letters: one changed, dropped (a shadda's, a madd's too) or added.
-const LAHN_LETTER_KINDS = new Set(["letter", "letterFar", "del", "shadda", "madd", "lengthen"]);
+const LAHN_LETTER_KINDS = new Set(["letter", "letterFar", "del", "shadda", "madd", "lengthen", "muqattaat"]);
 function renderReciteResultCard() {
   const box = document.getElementById("recite-summary");
   const card = box && box.querySelector(".rs-card");
@@ -11615,7 +12356,7 @@ function finishRecitePage() {
 let lahnPractice = null;
 function lahnPracticeGroups() {
   const errs = [
-    ...reciteHeldErrors.filter((e) => !e.corrected && e.kind !== "missed" && e.kind !== "added"),
+    ...reciteHeldErrors.filter((e) => !e.corrected && e.kind !== "missed" && e.kind !== "added" && e.kind !== "muqattaat"),
     ...reciteHarakat.filter((h) => h.sure), ...reciteHarakat.filter((h) => !h.sure),
   ];
   return groupLahnByWord(errs, (e) => e.idx);
@@ -11885,7 +12626,20 @@ function startAyahListReview(items) {
 
 on("btn-open-recite", "click", () => openReciteSession());
 on("btn-recite-close", "click", reciteClosePressed);
-on("btn-recite-start", "click", () => startRecitePage());
+on("btn-recite-start", "click", () => { if (reciteScope.kind === "anywhere") openReciteSeek(); else startRecitePage(); });
+on("btn-seek-mic", "click", () => { if (!seek) return; if (seek.rec) stopSeekRecognition(); else startSeekListening(); });
+on("btn-seek-go", "click", () => { if (seek && seek.found) goReciteFromSeek(seek.found.latest || seek.found); });
+on("btn-seek-not", "click", () => {
+  // Not here: this place is set aside, and the search starts over on what
+  // is read from now.
+  if (!seek || !seek.found) return;
+  clearTimeout(seek.timer);
+  for (const p of seek.found.places) seek.exclude.add(p.ai);
+  seek.found = null;
+  seek.base = ""; seek.session = ""; seek.breaths = new Map(); seek.words = [];
+  if (seek.rec && seek.rec.cutHere) seek.rec.cutHere();
+  showSeekListening();
+});
 on("btn-recite-save", "click", saveRecitePlace);
 on("btn-recite-save-top", "click", saveRecitePlace);
 on("btn-recite-mic", "click", toggleReciteListening);
