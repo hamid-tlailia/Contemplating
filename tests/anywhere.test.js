@@ -11,13 +11,17 @@ const { chromium, ok, boot } = require("./lib.js");
     await loadQuranText();
     const N = (t) => t.split(" ").map(normalizeArabic);
     const ref = (p) => { const a = quranAyahRef(p.ai); return `${a.surah}:${a.ayah}`; };
-    const seekOf = (t, ex) => { const s = seekQuran(N(t), ex); return { sure: s.sure, places: s.places.map(ref), wi: s.best ? s.best.wi : null }; };
+    const seekOf = (t, ex) => { const s = seekQuran(N(t), ex); return { sure: s.sure, places: s.places.map(ref), wi: s.best ? s.best.wi : null, from: s.best ? ref({ ai: s.best.startAi }) : null }; };
     const W = "ذَٰلِكَ ٱلْكِتَٰبُ لَا رَيْبَ ۛ فِيهِ ۛ هُدًۭى لِّلْمُتَّقِينَ";
     const fold = (t) => foldRetakes(W, t).text;
     const at = (a, b) => ({ text: "الم", start: a * 16000, end: b * 16000 });
     return {
       ayahs: quranText.t.length,
       kursiShort: seekOf("الله لا اله الا هو الحي القيوم"),
+      ikhlas: seekOf("قل هو الله احد"),
+      ikhlas3: seekOf("قل هو الله"),
+      ikhlasBasmala: seekOf("اعوذ بالله من الشيطان الرجيم بسم الله الرحمن الرحيم قل هو الله احد"),
+      ikhlasOn: seekOf("قل هو الله احد الله الصمد"),
       kursi: seekOf("الله لا اله الا هو الحي القيوم لا تاخذه سنه ولا نوم"),
       rahman: seekOf("فباي الاء ربكما تكذبان"),
       rahmanCtx: seekOf("يرسل عليكما شواظ من نار ونحاس فلا تنتصران فباي الاء ربكما تكذبان"),
@@ -37,7 +41,11 @@ const { chromium, ok, boot } = require("./lib.js");
   await browser.close();
   const cases = [
     ["نصّ المصحف كاملًا", r.ayahs === 6236, `${r.ayahs} آية`],
-    ["«الله لا إله إلا هو الحي القيوم» وحدها لا تكفي (البقرة 255 وآل عمران 2)", !r.kursiShort.sure, JSON.stringify(r.kursiShort)],
+    ["«الله لا إله إلا هو الحي القيوم»: موضعان (البقرة 255 وآل عمران 2)", r.kursiShort.places.join() === "2:255,3:2", JSON.stringify(r.kursiShort)],
+    ["«قل هو الله أحد» لا تتكرّر: تكفي وحدها", r.ikhlas.sure && r.ikhlas.places.join() === "112:1", JSON.stringify(r.ikhlas)],
+    ["«قل هو الله» وحدها لا تكفي", !r.ikhlas3.sure, JSON.stringify(r.ikhlas3)],
+    ["الاستعاذة والبسملة قبلها لا تُربكه", r.ikhlasBasmala.sure && r.ikhlasBasmala.places.join() === "112:1", JSON.stringify(r.ikhlasBasmala)],
+    ["قرأ من أوّل السورة: الصفحة تبدأ من الآية 1، والموضع بعد «الصمد»", r.ikhlasOn.sure && r.ikhlasOn.places.join() === "112:2" && r.ikhlasOn.from === "112:1" && r.ikhlasOn.wi === 1, JSON.stringify(r.ikhlasOn)],
     ["…ثم «لا تأخذه سنة ولا نوم»: آية الكرسي وحدها، والموضع بعد «نوم»", r.kursi.sure && r.kursi.places.join() === "2:255" && r.kursi.wi === 11, JSON.stringify(r.kursi)],
     ["آيةٌ تتكرّر: قائمة مواضعها", r.rahman.sure && r.rahman.places.length >= 6 && r.rahman.places.every((p) => p.startsWith("55:")), JSON.stringify(r.rahman.places.slice(0, 4)) + ` (${r.rahman.places.length})`],
     ["…وما قبلها يحسمها", r.rahmanCtx.sure && r.rahmanCtx.places.join() === "55:36", JSON.stringify(r.rahmanCtx)],

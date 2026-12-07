@@ -9479,11 +9479,36 @@ function seekSame(a, b) {
 }
 // What was heard (words, normalized), matched: { places: [{ start, end, matched, ai, wi }], sure }.
 // `end` is the place of the last word heard that matched, in the Quran's words.
+// The isti'adha and the basmala said before a surah are no place of their own:
+// they open the reading, and only what follows them is looked for.
+const SEEK_PREAMBLES = ["اعوذ بالله من الشيطان الرجيم", "اعوذ بالله السميع العليم من الشيطان الرجيم", "بسم الله الرحمن الرحيم"].map((t) => t.split(" ").map(normalizeArabic));
+function seekStripPreamble(H) {
+  let h = H;
+  for (let pass = 0; pass < 2; pass++) {
+    for (const p of SEEK_PREAMBLES) {
+      if (h.length > p.length && p.every((w, k) => seekSame(h[k], w))) { h = h.slice(p.length); break; }
+    }
+  }
+  return h;
+}
+// What was heard (words, normalized), matched: { places, best, sure }. Each
+// place is where the reading runs in the Quran's words, start to end (the
+// last word heard that matched).
+//
+// Scored as a local alignment: a word that follows the text adds one, a word
+// passed over on either side costs half - so words that happen to sit a few
+// apart somewhere else do not add up to a place («قل هو ... الله» is half the
+// Quran; «قل هو الله احد» is one ayah). One place is found when it scores
+// three or more words clear of every other; the same words in more than one
+// place are offered as a list.
+const SEEK_GAP = 0.5;
 function seekQuran(heard, exclude) {
   const q = quranText;
-  const H = heard.slice(-40);
+  const H = seekStripPreamble(heard).slice(-40);
   const n = H.length;
   if (!q || n < 2) return { places: [], sure: false };
+  // The isti'adha or the basmala and nothing after it yet: no place to find.
+  if (SEEK_PREAMBLES.some((p) => n <= p.length && H.every((w, k) => seekSame(w, p[k])))) return { places: [], sure: false };
   const votes = new Map();
   H.forEach((w, j) => {
     const occ = q.index.get(w);
@@ -9493,38 +9518,42 @@ function seekQuran(heard, exclude) {
   });
   // The best beginnings, a word or two either way taken as one.
   const ranked = [...votes.entries()].map(([a, v]) => [a, v + 0.5 * ((votes.get(a - 1) || 0) + (votes.get(a + 1) || 0))])
-    .sort((x, y) => y[1] - x[1]).slice(0, 60);
+    .sort((x, y) => y[1] - x[1]).slice(0, 80);
   const seen = new Set(), places = [];
   for (const [a] of ranked) {
-    // Aligned word by word over a stretch a little wider than what was heard.
     const lo = Math.max(0, a - 3), hi = Math.min(q.words.length, a + n + 6);
     const G = q.words.slice(lo, hi), m = G.length;
-    const dp = Array.from({ length: n + 1 }, () => new Int16Array(m + 1));
+    const S = Array.from({ length: n + 1 }, () => new Float32Array(m + 1));
+    let top = 0, ti = 0, tk = 0;
     for (let i = 1; i <= n; i++) for (let k = 1; k <= m; k++) {
-      dp[i][k] = seekSame(H[i - 1], G[k - 1]) ? dp[i - 1][k - 1] + 1 : Math.max(dp[i - 1][k], dp[i][k - 1]);
+      const v = Math.max(0, S[i - 1][k - 1] + (seekSame(H[i - 1], G[k - 1]) ? 1 : -SEEK_GAP), S[i - 1][k] - SEEK_GAP, S[i][k - 1] - SEEK_GAP);
+      S[i][k] = v;
+      // The latest end among equal scores: where the reciter is now.
+      if (v > top || (v === top && v > 0 && i > ti)) { top = v; ti = i; tk = k; }
     }
-    const matched = dp[n][m];
-    // Where the match runs: its first and last word.
-    let i = n, k = m, end = -1, start = -1;
-    while (i > 0 && k > 0) {
-      if (seekSame(H[i - 1], G[k - 1]) && dp[i][k] === dp[i - 1][k - 1] + 1) { if (end < 0) end = lo + k - 1; start = lo + k - 1; i--; k--; }
-      else if (dp[i - 1][k] >= dp[i][k - 1]) i--; else k--;
+    if (!top) continue;
+    let i = ti, k = tk, end = -1, start = -1, matched = 0;
+    while (i > 0 && k > 0 && S[i][k] > 0) {
+      if (seekSame(H[i - 1], G[k - 1]) && Math.abs(S[i][k] - (S[i - 1][k - 1] + 1)) < 1e-4) { if (end < 0) end = lo + k - 1; start = lo + k - 1; matched++; i--; k--; }
+      else if (Math.abs(S[i][k] - (S[i - 1][k] - SEEK_GAP)) < 1e-4) i--;
+      else if (Math.abs(S[i][k] - (S[i][k - 1] - SEEK_GAP)) < 1e-4) k--;
+      else { i--; k--; }
     }
     if (end < 0 || seen.has(end)) continue;
     seen.add(end);
     if (exclude && exclude.has(q.ayahOf[end])) continue;
-    places.push({ start, end, matched, ai: q.ayahOf[end], wi: q.wordAt[end] });
+    places.push({ start, end, matched, score: top, ai: q.ayahOf[end], wi: q.wordAt[end], startAi: q.ayahOf[start] });
   }
-  places.sort((x, y) => y.matched - x.matched || (x.end - x.start) - (y.end - y.start));
+  places.sort((x, y) => y.score - x.score || y.end - x.end);
   if (!places.length) return { places, sure: false };
   const best = places[0];
-  // The same words in another place: as many matched, over the same words.
   const text = (p) => q.words.slice(p.start, p.end + 1).join(" ");
-  const ties = places.filter((p) => p.matched === best.matched && text(p) === text(best));
+  // The same words in more places: listed in the Mushaf's order.
+  const ties = places.filter((p) => Math.abs(p.score - best.score) < 1e-4 && text(p) === text(best)).sort((x, y) => x.end - y.end);
   const other = places.find((p) => !ties.includes(p));
-  const need = Math.max(4, Math.ceil(0.6 * Math.min(n, 12)));
-  const sure = best.matched >= need && (!other || other.matched <= best.matched - 2);
-  return { places: ties, best, sure, need };
+  const need = 3;
+  const sure = best.matched >= need && best.score >= need && (!other || other.score <= best.score - 1.5);
+  return { places: ties, best: ties[0], sure, need: 4 };
 }
 
 let seek = null;   // the search under way: { rec, breaths, base, words, found, timer, exclude, gen }
@@ -9645,8 +9674,12 @@ function runSeek() {
   }
   if (seek.found) {
     // Reading on after the place was found: it is followed, and the page
-    // opens there of itself (see showSeekFound).
-    if (r.sure && r.places.length === 1 && r.best.ai >= seek.found.ai) seek.found.latest = r.best;
+    // opens there of itself (see showSeekFound). A list of places that
+    // reading on has narrowed to one is shown again as that one.
+    if (r.sure && r.places.length === 1) {
+      if (seek.found.places.length > 1) { showSeekFound(r); return; }
+      if (r.best.ai >= seek.found.ai) seek.found.latest = { ...r.best, startAi: Math.min(r.best.startAi, seek.found.startAi) };
+    }
     return;
   }
   if (r.sure) showSeekFound(r);
@@ -9693,14 +9726,15 @@ function showSeekFound(r) {
   }, 3000);
 }
 
-// The page, opened at the place found: from the word after the last one heard
-// in it, on to the end of its surah (and on into the next where little of it
-// is left), the words before written as said.
+// The page, opened at the place found: from the ayah the reading began in -
+// what was said of it written as said - on to the end of its surah (and on
+// into the next where little of it is left), the reciter at the word after
+// the last one heard.
 function goReciteFromSeek(place) {
   if (!seek || !quranText || !place) return;
   const q = quranText;
   const items = [];
-  const startAi = place.ai;
+  const startAi = Math.min(place.ai, place.startAi == null ? place.ai : place.startAi);
   const { surah } = quranAyahRef(startAi);
   const surahEnd = q.first[surah] + q.counts[surah - 1];
   let end = Math.min(surahEnd, startAi + 300);
@@ -9711,7 +9745,8 @@ function goReciteFromSeek(place) {
     const mine = state.ayahs[key];
     items.push(mine && mine.text ? mine : { surah: at.surah, ayah: at.ayah, surahName: q.names[at.surah - 1], text: q.t[ai], page: q.pages[ai], juz: q.juz[ai], globalNumber: ai + 1, notInPlan: true });
   }
-  const fromWord = place.wi + 1;
+  let fromWord = place.wi + 1;
+  for (let k = 0; k < place.ai - startAi; k++) fromWord += quranWords(items[k].text).length;
   closeReciteSeek();
   reciteScope = { kind: "anywhere", items, surah: null, from: null, to: null };
   startRecitePage({ fromWord });
@@ -11044,7 +11079,8 @@ function feedReciteSession(interimText) {
 let reciteEndWaiting = false;
 function reciteReachedEnd() {
   if (reciteHold) return;                    // released later, and ended then
-  if (!reciteCanHold() || !harakatChosen()) { finishRecitePage(); return; }
+  // The browser's engine: its words are its own, and the page ends on them.
+  if (!reciteCanHold()) { finishRecitePage(); return; }
   if (reciteEndWaiting) return;
   // The last word is written while it is still being said (a long madd:
   // «ٱلضَّآلِّينَ», three seconds): it is listened to once the reciter has
@@ -11053,6 +11089,41 @@ function reciteReachedEnd() {
   reciteEndWaiting = true;
   const mine = reciteGen;
   setTimeout(() => { if (reciteEndWaiting && reciteGen === mine) reciteEndSettle(); }, 9000);
+}
+// The page's last word, written: was it said? The model, guided by the text,
+// can write the word that comes next from a breath that only began it - or
+// from the quiet after the one before it - and the page ended on a word the
+// reciter had not said yet. The breath that ends after it is heard whole: the
+// word in it as the model's own (it has a confidence of its own; a word the
+// guide put in has none), and long enough to have been said. Not in that
+// breath at all (written as part of another word), it is not doubted.
+function reciteEndHeard(p, rec) {
+  const last = reciteFlat[reciteFlat.length - 1];
+  if (!last || !p || !p.words || !p.words.length) return true;
+  const w = [...p.words].reverse().find((x) => answerMatchesQuranWord(last.w, x.text, HEARD));
+  if (!w) return true;
+  if (w.end - w.start < QM_HEAR_MIN) return false;
+  // Said aloud: as loud, near enough, as the other words of the breath (the
+  // model fills the quiet after them with what it knows comes next).
+  const x = rec && typeof rec._since === "function" ? rec._since(p.from, p.to) : null;
+  if (x && x.length) {
+    const rms = (a, z) => { let e = 0; a = Math.max(0, a); z = Math.min(x.length, z); for (let i = a; i < z; i++) e += x[i] * x[i]; return Math.sqrt(e / Math.max(1, z - a)); };
+    const levels = p.words.map((v) => rms(v.start, v.end)).sort((a, b) => a - b);
+    const speech = levels[levels.length >> 1] || 0;
+    if (rms(w.start, w.end) < 0.25 * speech) return false;
+  }
+  return w.conf == null || w.conf >= 0.5;
+}
+// Not said yet: the word goes back to waiting for it, and the page with it.
+function reciteEndUnwrite() {
+  reciteEndWaiting = false;
+  const k = reciteFlat.length - 1;
+  if (k < 0) return;
+  recitePointer = k;
+  reciteStumbles.delete(k); reciteVerified.delete(k);
+  paintSlot(k);
+  paintRecitePage();
+  updateRecitePosition();
 }
 // The breath with the last word in it heard and listened to: ended, unless
 // that held the page.
@@ -11275,7 +11346,11 @@ function openReciteRecognition() {
   // A breath heard to its end: its words are listened to for their letters
   // and vowels.
   recognition.onextras = mine((x) => reciteCheckAdded(x.extras, x.base));
-  recognition.onphrase = mine((p) => { reciteHoldOnStumbles(); reciteCheckMuqattaat(p, recognition); checkReciteBreath(p.to); if (reciteEndWaiting) reciteEndSettle(); });
+  recognition.onphrase = mine((p) => {
+    reciteHoldOnStumbles(); reciteCheckMuqattaat(p, recognition);
+    if (reciteEndWaiting && !reciteEndHeard(p, recognition)) { reciteEndUnwrite(); return; }
+    checkReciteBreath(p.to); if (reciteEndWaiting) reciteEndSettle();
+  });
   // The model's words not yet settled: the next one is drawn as it is said.
   recognition.onhearing = mine((pending) => {
     const next = reciteFlat[recitePointer];
