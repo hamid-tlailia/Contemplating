@@ -6333,6 +6333,15 @@ function voiceLiveRetake(interim) {
     if (a && reciteStep(v.flat, words, a.used, i + a.span)) { back = i; break; }
   }
   if (back < 0) return;
+  // Words heard again all the way up to where he is: the model hearing a
+  // stretch once more (a window that opened a little back), not a going back.
+  let k = back, used = 0;
+  while (used < words.length && k < v.flat.length) {
+    const st = reciteStep(v.flat, words, used, k);
+    if (!st) break;
+    used += st.used; k += st.span;
+  }
+  if (k >= v.pointer) return;
   for (const k of [...v.stumbles]) if (k >= back) v.stumbles.delete(k);
   for (const k of [...v.extras.keys()]) if (k >= back - 1) v.extras.delete(k);
   v.endWin = null; v.tails = null;
