@@ -1303,6 +1303,8 @@
   </div>
   <!-- Today's wird, one segment per page loaded for it. -->
   <div class="reader-progress" id="reader-progress" aria-hidden="true"></div>
+  <!-- The page's size: the printed page, or the running text larger. -->
+  <div class="reader-size-row"><span class="recite-size-host" id="reader-size-host"></span></div>
   <div class="reader-sheet">
     <div class="reader-frame">
       <div class="mushaf-reader-body" id="mushaf-reader-body">
@@ -1380,7 +1382,7 @@
 <!-- The Mushaf page's border: knotwork and rosettes, one tile (mushafFolio). -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
-    <pattern id="mf-knot" width="36" height="36" patternUnits="userSpaceOnUse">
+    <pattern id="mf-knot" width="36" height="36" patternUnits="userSpaceOnUse" patternTransform="scale(0.75)">
       <rect width="36" height="36" fill="var(--mf-ground)"/>
       <g fill="none" stroke="var(--mf-navy)" stroke-width="1.7">
         <path d="M0 9h36M0 27h36M9 0v36M27 0v36" stroke-width="1" opacity=".55"/>

@@ -3719,12 +3719,32 @@ function renderMushafReaderPage() {
 // running text waits hidden a moment, so a page that has its lines already
 // (fetched before, kept by the service worker) does not flash the other way
 // first; where they cannot be had, the running text is the page.
+// Its size: the printed page is as large as its widest line lets it be on
+// the screen; larger than that is the running text, at the sizes after it.
+const READER_SIZES = [null, "1.9rem", "2.2rem", "2.55rem", "2.95rem"];
+function readerSizeLevel() {
+  const v = state.readerSize;
+  return Number.isInteger(v) && v >= 0 && v < READER_SIZES.length ? v : 0;
+}
+function setReaderSize(level) {
+  const next = clampNum(level, 0, READER_SIZES.length - 1);
+  if (next === readerSizeLevel()) return;
+  state.readerSize = next;
+  saveState();
+  const page = mushafPages[mushafPageIndex];
+  if (page) renderReaderFolio(page.pageNumber);
+  if (next === 1) showToast("النص بخطٍّ أكبر", "", "صفحة المصحف بسطورها كما هي: اضغط − للعودة إليها.");
+}
 let readerFolioGen = 0;
 async function renderReaderFolio(pageNumber) {
   const gen = ++readerFolioGen;
   const overlay = document.getElementById("mushaf-reader-overlay");
   const text = document.getElementById("mushaf-reader-text");
   const bodyEl = document.getElementById("mushaf-reader-body");
+  const sizeHost = document.getElementById("reader-size-host");
+  if (sizeHost) sizeHost.replaceChildren(buildSizeControl(readerSizeLevel(), READER_SIZES.length, setReaderSize));
+  const flow = READER_SIZES[readerSizeLevel()];
+  if (flow) text.style.fontSize = flow; else text.style.removeProperty("font-size");
   let holder = document.getElementById("mushaf-folio-holder");
   if (!holder) {
     holder = document.createElement("div");
@@ -3736,18 +3756,23 @@ async function renderReaderFolio(pageNumber) {
   overlay.classList.remove("has-folio");
   text.classList.add("folio-pending");
   const fallback = setTimeout(() => { if (gen === readerFolioGen) text.classList.remove("folio-pending"); }, 1800);
-  if (!pageNumber) { clearTimeout(fallback); text.classList.remove("folio-pending"); return; }
+  if (!pageNumber || flow) { clearTimeout(fallback); text.classList.remove("folio-pending"); return; }
   const [verses, qcf] = await Promise.all([fetchMushafPageWords(pageNumber),
     Promise.race([loadQcfFont(pageNumber), new Promise((r) => setTimeout(() => r(false), 8000))])]);
   if (gen !== readerFolioGen) return;
   clearTimeout(fallback);
   if (!verses) { text.classList.remove("folio-pending"); return; }
   const lines = buildReaderLines(pageNumber, verses, qcf);
-  const surah = mushafPageSurah(verses);
+  const surah = mushafPageSurah(verses, pageNumber);
   holder.appendChild(mushafFolio({ page: pageNumber, surahName: surahDisplayName(surah), juz: verses[0].juz_number, rub: mushafPageRub(verses, pageNumber), body: lines }));
   overlay.classList.add("has-folio");
   text.classList.remove("folio-pending");
   fitMushafLines(lines);
+  // Again once it is laid out and its glyphs are all in, and whenever its
+  // width changes.
+  requestAnimationFrame(() => fitMushafLines(lines));
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitMushafLines(lines));
+  if (window.ResizeObserver) { const ro = new ResizeObserver(() => fitMushafLines(lines)); ro.observe(holder); }
   // The next page made ready while this one is read.
   const next = mushafPages[mushafPageIndex + 1];
   if (next && next.pageNumber) { fetchMushafPageLines(next.pageNumber); loadQcfFont(next.pageNumber); }
@@ -10124,22 +10149,24 @@ function setReciteSize(level) {
   if (next === 0) showToast("سطور المصحف كما هي", "", "بأكبر خطٍّ يسع السطر على شاشتك.");
 }
 
-function buildReciteSizeControl() {
+function buildSizeControl(level, count, set) {
   const box = document.createElement("span");
   box.className = "recite-size";
-  const level = reciteSizeLevel();
   const btn = (delta, label, path) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "recite-size-btn";
     b.setAttribute("aria-label", label);
     b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`;
-    b.disabled = level + delta < 0 || level + delta >= RECITE_SIZES.length;
-    b.addEventListener("click", () => setReciteSize(reciteSizeLevel() + delta));
+    b.disabled = level + delta < 0 || level + delta >= count;
+    b.addEventListener("click", () => set(level + delta));
     return b;
   };
   box.append(btn(-1, "تصغير الخط", "M6 12h12"), btn(1, "تكبير الخط", "M6 12h12M12 6v12"));
   return box;
+}
+function buildReciteSizeControl() {
+  return buildSizeControl(reciteSizeLevel(), RECITE_SIZES.length, (l) => setReciteSize(l));
 }
 
 function buildReciteSheet(a, ai) {
@@ -10329,8 +10356,8 @@ function mushafPageRub(verses, page) {
   return null;
 }
 // The surah a page is headed with: the one its first line belongs to.
-function mushafPageSurah(verses) {
-  const v = verses && verses[0];
+function mushafPageSurah(verses, page) {
+  const v = (verses || []).find((x) => (x.words || []).some((w) => !page || !w.page_number || w.page_number === page));
   return v ? Number(String(v.verse_key).split(":")[0]) : null;
 }
 // The wird reader's page: every word shown, on its printed line.
@@ -10345,6 +10372,10 @@ function buildReaderLines(page, verses, qcf) {
     if (!r) { r = document.createElement("div"); r.className = `mushaf-line mushaf-line-${kind}`; r.dataset.kind = kind; rows.set(line, r); }
     return r.dataset.kind === kind ? r : null;
   };
+  // The surah named at the page's head is not named again on the page: its
+  // band's line is left out (the basmala under it stays).
+  const headSurah = mushafPageSurah(verses, page);
+  const skip = new Set();
   for (const v of verses) {
     const [surah, ayah] = String(v.verse_key || "").split(":").map(Number);
     const words = (v.words || []).filter((w) => !w.page_number || w.page_number === page);
@@ -10352,7 +10383,9 @@ function buildReaderLines(page, verses, qcf) {
     if (!first) continue;
     const hasBasmala = ayah === 1 && surah !== 1 && surah !== 9;
     if (ayah === 1 && v.words[0] === first) {
-      const frame = row(first.line_number - (hasBasmala ? 2 : 1), "surah");
+      const bandLine = first.line_number - (hasBasmala ? 2 : 1);
+      if (surah === headSurah) skip.add(bandLine);
+      const frame = surah === headSurah ? null : row(bandLine, "surah");
       if (frame) frame.innerHTML = `<div class="mushaf-surah-frame">${surahDisplayName(surah)}</div>`;
       if (hasBasmala) { const b = row(first.line_number - 1, "basmala"); if (b) b.innerHTML = `<span class="mf-basmala">${BASMALA_TEXT}</span>`; }
     }
@@ -10370,7 +10403,8 @@ function buildReaderLines(page, verses, qcf) {
   }
   const used = [...rows.keys()];
   const last = page <= 2 ? Math.max(...used) : MUSHAF_LINES;
-  for (let line = 1; line <= last; line++) {
+  for (let line = page <= 2 ? Math.min(...used) : 1; line <= last; line++) {
+    if (skip.has(line) && !rows.has(line)) continue;
     let r = rows.get(line);
     if (!r) { r = document.createElement("div"); r.className = "mushaf-line mushaf-line-empty"; }
     lines.appendChild(r);
@@ -10388,7 +10422,7 @@ function fitMushafLines(lines) {
   lines.classList.remove("measuring");
   const avail = lines.clientWidth;
   if (!avail || !widest) return;
-  lines.style.setProperty("--mf-scale", Math.min(1.8, (avail / widest) * 0.985).toFixed(4));
+  lines.style.setProperty("--mf-scale", Math.min(1.8, (avail / widest) * 0.97).toFixed(4));
 }
 
 async function layOutReciteSheet(sheet) {
@@ -10404,6 +10438,10 @@ async function layOutReciteSheet(sheet) {
   sheet.textEl.replaceChildren(...rows);
   sheet.textEl.classList.add("recite-lined");
   if (qcf) { sheet.textEl.classList.add("mf-qcf"); sheet.textEl.style.setProperty("--qcf-font", `"qcf-p${sheet.page}"`); }
+  // The head names the surah of the page's first line, as printed.
+  const head = mushafPageSurah(verses, sheet.page);
+  const cart = sheet.folio && sheet.folio.querySelector(".mf-surah");
+  if (cart && head) cart.textContent = surahDisplayName(head);
   // The quarter of a hizb that begins on this page, at its line.
   const rub = mushafPageRub(verses, sheet.page);
   if (rub && sheet.folio && !sheet.folio.querySelector(".mf-rub")) {
@@ -10427,6 +10465,8 @@ function mushafRowsFor(sheet, verses, qcf = false) {
   const planOf = new Map();
   for (let ai = sheet.from; ai <= sheet.to; ai++) planOf.set(recitePlan[ai].key, ai);
   const inPlan = new Set(recitePlan.map((a) => a.key));
+  const headSurah = mushafPageSurah(verses, sheet.page);
+  const skip = new Set();
   // The app's page numbers and the print's are not always the same page: a
   // word printed on the page before (or after) is set on a line of its own
   // before (after) the fifteen, so nothing of the plan is lost or reordered.
@@ -10483,7 +10523,9 @@ function mushafRowsFor(sheet, verses, qcf = false) {
     const a = ai == null ? null : recitePlan[ai];
     const hasBasmala = ayah === 1 && surah !== 1 && surah !== 9;
     if (ayah === 1) {
-      const frame = row(firstLine - (hasBasmala ? 2 : 1), "surah");
+      const bandLine = firstLine - (hasBasmala ? 2 : 1);
+      if (surah === headSurah) skip.add(bandLine);
+      const frame = surah === headSurah ? null : row(bandLine, "surah");
       if (frame) {
         const name = document.createElement("div");
         name.className = "mushaf-surah-frame";
@@ -10547,7 +10589,8 @@ function mushafRowsFor(sheet, verses, qcf = false) {
   const out = [];
   const outside = (keep) => [...rows.keys()].filter(keep).sort((a, b) => a - b).map((l) => { const r = rows.get(l); r.classList.add("mushaf-line-spill"); return r; });
   out.push(...outside((l) => l < -100));
-  for (let line = 1; line <= last; line++) {
+  for (let line = sheet.page <= 2 ? Math.min(...used) : 1; line <= last; line++) {
+    if (skip.has(line) && !rows.has(line)) continue;
     const r = rows.get(line) || document.createElement("div");
     if (!rows.has(line)) r.className = "mushaf-line mushaf-line-empty";
     out.push(r);

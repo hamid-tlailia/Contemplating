@@ -7572,3 +7572,29 @@ main#app { transition: opacity .18s ease; }
 .recite-size-host .recite-size-btn svg { width: 15px; height: 15px; }
 .recite-overlay:has(#recite-body.hidden) .recite-size-host,
 .recite-overlay.recite-done .recite-size-host { display: none; }
+/* The frame thinner and the page inside it wider, so the lines are as large
+   as the width allows; nothing of the frame is ever cut at the screen's
+   edge (a line is never wider than its page), nor its head when the page is
+   taller than the screen (centred only where there is room). */
+.mushaf-folio { padding: 14px; max-width: 100%; box-sizing: border-box; margin: 4px 0 6px; }
+.mf-page { min-width: 0; overflow: hidden; padding: 10px 4px 9px; }
+.mf-head { top: -3px; left: 10px; right: 10px; }
+.mf-foot { transform: translateY(3px); }
+.mf-rub { right: -2px; }
+.mf-lines.measuring .mushaf-line, .recite-lined.measuring .mushaf-line { column-gap: 0; }
+.mf-lines .mushaf-line-words { column-gap: 0; }
+.mushaf-reader-overlay.has-folio .mushaf-reader-body { justify-content: flex-start; overflow-y: auto; }
+.mushaf-reader-overlay.has-folio .mushaf-folio-holder { margin-block: auto; }
+.mushaf-reader-overlay.has-folio .reader-sheet { padding-inline: 4px; }
+/* Inside the reader's and the recite page's flex columns a page must not
+   grow to its longest line (min-width: auto): it is the screen's width, and
+   the lines are fitted to it. */
+.mushaf-folio, .mushaf-folio-holder, .recite-sheet, .recite-page, .mf-page, .mf-lines, .recite-sheet-text { min-width: 0; }
+.mushaf-folio-holder, .mushaf-folio { width: 100%; }
+/* The reader's size, under its progress bar at the side. */
+.reader-size-row { display: flex; justify-content: flex-end; padding: 6px 16px 0; }
+.mushaf-folio .mf-page { overflow: visible; }
+.mf-page { padding: 10px 7px 9px; }
+/* Measured as drawn: no gap between words either way (the line's own
+   justification spaces them). */
+.recite-lined .mushaf-line { column-gap: 0; }
