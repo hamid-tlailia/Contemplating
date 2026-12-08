@@ -1161,7 +1161,11 @@
     <span class="tasmee-title" id="recite-title">التسميع</span>
     <button id="btn-recite-save-top" class="icon-only-btn recite-save-top" aria-label="احفظ موضعي"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button>
   </div>
-  <span class="recite-pill" id="recite-position"></span>
+  <!-- Where the reciter is, and beside it the page's size (+ / −). -->
+  <div class="recite-toprow">
+    <span class="recite-pill" id="recite-position"></span>
+    <span class="recite-size-host" id="recite-size-host"></span>
+  </div>
   <div class="recite-legend" aria-hidden="true">
     <span class="ok">تحقّق نطقها</span><span class="bad">خطأ مؤكَّد</span><span class="maybe">محتمل</span><span class="unread">لم تُقرأ</span>
   </div>

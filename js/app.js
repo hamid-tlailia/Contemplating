@@ -9940,6 +9940,8 @@ function renderRecitePage(keepAyah) {
   const page = document.getElementById("recite-page");
   page.innerHTML = "";
   applyReciteSize();
+  const sizeHost = document.getElementById("recite-size-host");
+  if (sizeHost) sizeHost.replaceChildren(buildReciteSizeControl());
   reciteSlotEls = new Array(reciteFlat.length);
   recitePainted = -1;
   reciteBadgeEls = [];
@@ -10161,9 +10163,10 @@ function buildReciteSheet(a, ai) {
     return b;
   };
   // In the Mushaf's frame (mushafFolio): the juz and the surah at its head,
-  // the size between them, the page's number at its foot between the turns.
+  // the page's number at its foot between the turns. (Its size is set above
+  // the page, beside where the reciter is: renderRecitePage.)
   sheet.folio = mushafFolio({
-    page, surahName: a.surahName, juz: a.juz, rub: null, body: textEl, middle: buildReciteSizeControl(),
+    page, surahName: a.surahName, juz: a.juz, rub: null, body: textEl,
     foot: (bottom, num) => { num.classList.add("recite-sheet-num"); bottom.append(nav(-1, "الصفحة السابقة"), num, nav(1, "الصفحة التالية")); },
   });
   el.appendChild(sheet.folio);
