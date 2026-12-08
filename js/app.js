@@ -3719,32 +3719,12 @@ function renderMushafReaderPage() {
 // running text waits hidden a moment, so a page that has its lines already
 // (fetched before, kept by the service worker) does not flash the other way
 // first; where they cannot be had, the running text is the page.
-// Its size: the printed page is as large as its widest line lets it be on
-// the screen; larger than that is the running text, at the sizes after it.
-const READER_SIZES = [null, "1.9rem", "2.2rem", "2.55rem", "2.95rem"];
-function readerSizeLevel() {
-  const v = state.readerSize;
-  return Number.isInteger(v) && v >= 0 && v < READER_SIZES.length ? v : 0;
-}
-function setReaderSize(level) {
-  const next = clampNum(level, 0, READER_SIZES.length - 1);
-  if (next === readerSizeLevel()) return;
-  state.readerSize = next;
-  saveState();
-  const page = mushafPages[mushafPageIndex];
-  if (page) renderReaderFolio(page.pageNumber);
-  if (next === 1) showToast("النص بخطٍّ أكبر", "", "صفحة المصحف بسطورها كما هي: اضغط − للعودة إليها.");
-}
 let readerFolioGen = 0;
 async function renderReaderFolio(pageNumber) {
   const gen = ++readerFolioGen;
   const overlay = document.getElementById("mushaf-reader-overlay");
   const text = document.getElementById("mushaf-reader-text");
   const bodyEl = document.getElementById("mushaf-reader-body");
-  const sizeHost = document.getElementById("reader-size-host");
-  if (sizeHost) sizeHost.replaceChildren(buildSizeControl(readerSizeLevel(), READER_SIZES.length, setReaderSize));
-  const flow = READER_SIZES[readerSizeLevel()];
-  if (flow) text.style.fontSize = flow; else text.style.removeProperty("font-size");
   let holder = document.getElementById("mushaf-folio-holder");
   if (!holder) {
     holder = document.createElement("div");
@@ -3756,7 +3736,7 @@ async function renderReaderFolio(pageNumber) {
   overlay.classList.remove("has-folio");
   text.classList.add("folio-pending");
   const fallback = setTimeout(() => { if (gen === readerFolioGen) text.classList.remove("folio-pending"); }, 1800);
-  if (!pageNumber || flow) { clearTimeout(fallback); text.classList.remove("folio-pending"); return; }
+  if (!pageNumber) { clearTimeout(fallback); text.classList.remove("folio-pending"); return; }
   const [verses, qcf] = await Promise.all([fetchMushafPageWords(pageNumber),
     Promise.race([loadQcfFont(pageNumber), new Promise((r) => setTimeout(() => r(false), 8000))])]);
   if (gen !== readerFolioGen) return;

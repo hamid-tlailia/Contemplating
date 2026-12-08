@@ -7592,9 +7592,24 @@ main#app { transition: opacity .18s ease; }
 .mushaf-folio, .mushaf-folio-holder, .recite-sheet, .recite-page, .mf-page, .mf-lines, .recite-sheet-text { min-width: 0; }
 .mushaf-folio-holder, .mushaf-folio { width: 100%; }
 /* The reader's size, under its progress bar at the side. */
-.reader-size-row { display: flex; justify-content: flex-end; padding: 6px 16px 0; }
 .mushaf-folio .mf-page { overflow: visible; }
 .mf-page { padding: 10px 7px 9px; }
 /* Measured as drawn: no gap between words either way (the line's own
    justification spaces them). */
 .recite-lined .mushaf-line { column-gap: 0; }
+/* The wird reader's page as wide as the screen allows - the larger its
+   lines: the reader's own margins gone, the border at the sides a thin
+   strip of the knotwork, and the hizb's quarter set in the top border
+   rather than over the start of a line. */
+.mushaf-reader-overlay.has-folio .reader-sheet { padding-inline: 0; }
+.mushaf-reader-overlay .mushaf-folio { padding: 14px 5px; border-radius: 4px; }
+.mushaf-reader-overlay .mf-page { padding: 10px 3px 9px; }
+.mushaf-reader-overlay .mf-head { left: 8px; right: 8px; }
+.mushaf-reader-overlay .mf-rub {
+  top: -3px; right: 50%; transform: translateX(50%);
+  flex-direction: row; gap: 3px; width: auto; height: 19px; padding: 0 9px; border-radius: 10px;
+  font-size: 11px; line-height: 1;
+}
+.mushaf-reader-overlay .mf-rub small, .mushaf-reader-overlay .mf-rub span { font-size: 11px; }
+.mushaf-reader-overlay .mushaf-folio { padding: 14px 3px; }
+.mushaf-reader-overlay .mf-page { padding: 10px 5px 9px; border-left-width: 2px; border-right-width: 2px; }
