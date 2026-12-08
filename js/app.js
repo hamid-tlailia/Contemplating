@@ -3696,6 +3696,7 @@ function renderMushafReaderPage() {
   }
   document.getElementById("mushaf-reader-body").scrollTop = 0;
   rememberMushafPage();
+  renderReaderFolio(page.pageNumber);
 
   // No point showing a "previous" button that can't go anywhere on the
   // first page, rather than showing it just disabled.
@@ -3712,6 +3713,46 @@ function renderMushafReaderPage() {
   const isLast = !open && mushafPageIndex === mushafPages.length - 1;
   document.getElementById("btn-mushaf-reader-next").classList.toggle("invisible", isLast);
 }
+
+// The page as printed (mushafFolio, buildReaderLines), in place of the
+// running text, once its lines - and its font - have come. Until then the
+// running text waits hidden a moment, so a page that has its lines already
+// (fetched before, kept by the service worker) does not flash the other way
+// first; where they cannot be had, the running text is the page.
+let readerFolioGen = 0;
+async function renderReaderFolio(pageNumber) {
+  const gen = ++readerFolioGen;
+  const overlay = document.getElementById("mushaf-reader-overlay");
+  const text = document.getElementById("mushaf-reader-text");
+  const bodyEl = document.getElementById("mushaf-reader-body");
+  let holder = document.getElementById("mushaf-folio-holder");
+  if (!holder) {
+    holder = document.createElement("div");
+    holder.id = "mushaf-folio-holder";
+    holder.className = "mushaf-folio-holder";
+    bodyEl.appendChild(holder);
+  }
+  holder.replaceChildren();
+  overlay.classList.remove("has-folio");
+  text.classList.add("folio-pending");
+  const fallback = setTimeout(() => { if (gen === readerFolioGen) text.classList.remove("folio-pending"); }, 1800);
+  if (!pageNumber) { clearTimeout(fallback); text.classList.remove("folio-pending"); return; }
+  const [verses, qcf] = await Promise.all([fetchMushafPageWords(pageNumber),
+    Promise.race([loadQcfFont(pageNumber), new Promise((r) => setTimeout(() => r(false), 8000))])]);
+  if (gen !== readerFolioGen) return;
+  clearTimeout(fallback);
+  if (!verses) { text.classList.remove("folio-pending"); return; }
+  const lines = buildReaderLines(pageNumber, verses, qcf);
+  const surah = mushafPageSurah(verses);
+  holder.appendChild(mushafFolio({ page: pageNumber, surahName: surahDisplayName(surah), juz: verses[0].juz_number, rub: mushafPageRub(verses, pageNumber), body: lines }));
+  overlay.classList.add("has-folio");
+  text.classList.remove("folio-pending");
+  fitMushafLines(lines);
+  // The next page made ready while this one is read.
+  const next = mushafPages[mushafPageIndex + 1];
+  if (next && next.pageNumber) { fetchMushafPageLines(next.pageNumber); loadQcfFont(next.pageNumber); }
+}
+window.addEventListener("resize", () => fitMushafLines(document.querySelector("#mushaf-folio-holder .mf-lines")));
 
 // An open reading has no end to reach, so running out of loaded pages is not
 // the end of it: the next surah is fetched and added on, and the person keeps
@@ -10058,6 +10099,7 @@ const RECITE_SIZES = [null, "1.45rem", "1.7rem", "1.95rem", "2.25rem", "2.6rem"]
 const RECITE_SIZE_DEFAULT = 2;
 
 function reciteSizeLevel() {
+  if (state.mushafFolio !== 1) { state.mushafFolio = 1; state.reciteSize = 0; saveState(); }
   const v = state.reciteSize;
   return Number.isInteger(v) && v >= 0 && v < RECITE_SIZES.length ? v : RECITE_SIZE_DEFAULT;
 }
@@ -10103,17 +10145,8 @@ function buildReciteSheet(a, ai) {
   el.className = "recite-sheet";
   const page = a.page || null;
   if (page) el.dataset.page = String(page);
-  const head = document.createElement("div");
-  head.className = "recite-sheet-head";
-  const surah = document.createElement("span");
-  surah.textContent = a.surahName;
-  const juz = document.createElement("span");
-  juz.textContent = a.juz ? `الجزء ${shownNumber(a.juz)}` : "";
-  head.append(surah, buildReciteSizeControl(), juz);
   const textEl = document.createElement("div");
   textEl.className = "recite-sheet-text";
-  const foot = document.createElement("div");
-  foot.className = "recite-sheet-foot";
   const sheet = { page, from: ai, to: ai, el, textEl, lined: false, laying: false };
   // Turning back to look at a page already recited - or on, to see how much
   // of the next one there is. The page being recited comes back with the
@@ -10127,11 +10160,13 @@ function buildReciteSheet(a, ai) {
     b.addEventListener("click", () => showReciteSheet(reciteSheets.indexOf(sheet) + dir));
     return b;
   };
-  const num = document.createElement("span");
-  num.className = "recite-sheet-num";
-  num.textContent = page ? shownNumber(page) : "";
-  foot.append(nav(-1, "الصفحة السابقة"), num, nav(1, "الصفحة التالية"));
-  el.append(head, textEl, foot);
+  // In the Mushaf's frame (mushafFolio): the juz and the surah at its head,
+  // the size between them, the page's number at its foot between the turns.
+  sheet.folio = mushafFolio({
+    page, surahName: a.surahName, juz: a.juz, rub: null, body: textEl, middle: buildReciteSizeControl(),
+    foot: (bottom, num) => { num.classList.add("recite-sheet-num"); bottom.append(nav(-1, "الصفحة السابقة"), num, nav(1, "الصفحة التالية")); },
+  });
+  el.appendChild(sheet.folio);
   return sheet;
 }
 
@@ -10183,7 +10218,7 @@ function followReciteSheet(moved) {
 function fetchMushafPageLines(page) {
   if (!page) return Promise.resolve(null);
   if (!mushafPageLinesCache[page]) {
-    mushafPageLinesCache[page] = fetchWithTimeout(`${MUSHAF_PAGE_API}/${page}?words=true&word_fields=text_uthmani,line_number&per_page=50`)
+    mushafPageLinesCache[page] = fetchWithTimeout(`${MUSHAF_PAGE_API}/${page}?words=true&word_fields=text_uthmani,line_number,code_v2,page_number&per_page=50`)
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => (json && Array.isArray(json.verses) && json.verses.length ? json.verses : null))
       .catch(() => null)
@@ -10196,17 +10231,186 @@ function fetchMushafPageLines(page) {
   return mushafPageLinesCache[page];
 }
 
+// ── صفحة المصحف ──────────────────────────────────────────────────────────
+//
+// The page as the Madani Mushaf prints it, built live: its fifteen lines from
+// quran.com (each word's line), each word in that page's own font - the
+// King Fahd Complex's glyphs, one font to a page (QCF v2), so the lines are
+// the printed lines and the ayah's number sits in its printed rosette - in a
+// frame drawn in its manner: the knotwork border, the surah and the juz in
+// cartouches at its head, the hizb's quarter at its side where one begins,
+// the page's number at its foot. One font to a page is fetched when the page
+// is opened (and kept by the service worker); until it has come, or where it
+// cannot, the page is set in the app's own Uthmani font on the same lines.
+const QCF_FONT_URL = (p) => `https://static.qurancdn.com/fonts/quran/hafs/v2/woff2/p${p}.woff2`;
+const qcfFonts = {};
+function loadQcfFont(page) {
+  if (!page || typeof FontFace === "undefined") return Promise.resolve(false);
+  if (!qcfFonts[page]) {
+    const face = new FontFace(`qcf-p${page}`, `url(${QCF_FONT_URL(page)}) format("woff2")`, { display: "block" });
+    qcfFonts[page] = face.load().then((f) => { document.fonts.add(f); return true; })
+      .catch(() => { delete qcfFonts[page]; return false; });
+  }
+  return qcfFonts[page];
+}
+// Where each quarter of a hizb begins (240), «surah:ayah».
+const MUSHAF_RUB_STARTS = new Map(["1:1", "2:26", "2:44", "2:60", "2:75", "2:92", "2:106", "2:124", "2:142", "2:158", "2:177", "2:189", "2:203", "2:219", "2:233", "2:243", "2:253", "2:263", "2:272", "2:283", "3:15", "3:33", "3:52", "3:75", "3:93", "3:113", "3:133", "3:153", "3:171", "3:186", "4:1", "4:12", "4:24", "4:36", "4:58", "4:74", "4:88", "4:100", "4:114", "4:135", "4:148", "4:163", "5:1", "5:12", "5:27", "5:41", "5:51", "5:67", "5:82", "5:97", "5:109", "6:13", "6:36", "6:59", "6:74", "6:95", "6:111", "6:127", "6:141", "6:151", "7:1", "7:31", "7:47", "7:65", "7:88", "7:117", "7:142", "7:156", "7:171", "7:189", "8:1", "8:22", "8:41", "8:61", "9:1", "9:19", "9:34", "9:46", "9:60", "9:75", "9:93", "9:111", "9:122", "10:11", "10:26", "10:53", "10:71", "10:90", "11:6", "11:24", "11:41", "11:61", "11:84", "11:108", "12:7", "12:30", "12:53", "12:77", "12:101", "13:5", "13:19", "13:35", "14:10", "14:28", "15:1", "15:50", "16:1", "16:30", "16:51", "16:75", "16:90", "16:111", "17:1", "17:23", "17:50", "17:70", "17:99", "18:17", "18:32", "18:51", "18:75", "18:99", "19:22", "19:59", "20:1", "20:55", "20:83", "20:111", "21:1", "21:29", "21:51", "21:83", "22:1", "22:19", "22:38", "22:60", "23:1", "23:36", "23:75", "24:1", "24:21", "24:35", "24:53", "25:1", "25:21", "25:53", "26:1", "26:52", "26:111", "26:181", "27:1", "27:27", "27:56", "27:82", "28:12", "28:29", "28:51", "28:76", "29:1", "29:26", "29:46", "30:1", "30:31", "30:54", "31:22", "32:11", "33:1", "33:18", "33:31", "33:51", "33:60", "34:10", "34:24", "34:46", "35:15", "35:41", "36:28", "36:60", "37:22", "37:83", "37:145", "38:21", "38:52", "39:8", "39:32", "39:53", "40:1", "40:21", "40:41", "40:66", "41:9", "41:25", "41:47", "42:13", "42:27", "42:51", "43:24", "43:57", "44:17", "45:12", "46:1", "46:21", "47:10", "47:33", "48:18", "49:1", "49:14", "50:27", "51:31", "52:24", "53:26", "54:9", "55:1", "56:1", "56:75", "57:16", "58:1", "58:14", "59:11", "60:7", "62:1", "63:4", "65:1", "66:1", "67:1", "68:1", "69:1", "70:19", "72:1", "73:20", "75:1", "76:19", "78:1", "80:1", "82:1", "84:1", "87:1", "90:1", "94:1", "100:9"].map((k, i) => [k, i + 1]));
+const JUZ_NAMES = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر",
+  "الحادي عشر", "الثاني عشر", "الثالث عشر", "الرابع عشر", "الخامس عشر", "السادس عشر", "السابع عشر", "الثامن عشر", "التاسع عشر", "العشرون",
+  "الحادي والعشرون", "الثاني والعشرون", "الثالث والعشرون", "الرابع والعشرون", "الخامس والعشرون", "السادس والعشرون", "السابع والعشرون", "الثامن والعشرون", "التاسع والعشرون", "الثلاثون"];
+const ARABIC_DIGITS = (n) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[d]);
+function rubLabel(rub) {
+  const hizb = Math.ceil(rub / 4), q = (rub - 1) % 4;
+  return { head: ["", "ربع", "نصف", "ثلاثة أرباع"][q], hizb: ARABIC_DIGITS(hizb) };
+}
+// The frame around a page's lines: the knotwork, the two cartouches at its
+// head, the quarter's tab at its side (where a quarter begins on it, by its
+// line), the number at its foot. `body` is the page's lines.
+function mushafFolio({ page, surahName, juz, rub, body, middle = null, foot = null }) {
+  const folio = document.createElement("div");
+  folio.className = "mushaf-folio";
+  folio.insertAdjacentHTML("afterbegin", '<svg class="mf-ground" aria-hidden="true" focusable="false"><rect width="100%" height="100%" fill="url(#mf-knot)"/></svg>');
+  const head = document.createElement("div");
+  head.className = "mf-head";
+  const juzEl = document.createElement("span");
+  juzEl.className = "mf-cart mf-juz";
+  juzEl.textContent = juz ? `الجزء ${JUZ_NAMES[juz - 1] || juz}` : "";
+  const surahEl = document.createElement("span");
+  surahEl.className = "mf-cart mf-surah";
+  surahEl.textContent = surahName || "";
+  head.append(juzEl);
+  if (middle) head.append(middle);
+  head.append(surahEl);
+  const inner = document.createElement("div");
+  inner.className = "mf-page";
+  inner.appendChild(body);
+  folio.append(head, inner);
+  if (rub) {
+    const tab = document.createElement("span");
+    tab.className = "mf-rub";
+    const r = rubLabel(rub.n);
+    tab.innerHTML = `${r.head ? `<small>${r.head}</small>` : ""}<b>الحزب</b><span>${r.hizb}</span>`;
+    tab.style.setProperty("--rub-line", String(rub.line || 1));
+    folio.appendChild(tab);
+  }
+  const bottom = document.createElement("div");
+  bottom.className = "mf-foot";
+  const num = document.createElement("span");
+  num.className = "mf-cart mf-num";
+  num.textContent = page ? ARABIC_DIGITS(page) : "";
+  if (foot) foot(bottom, num); else bottom.appendChild(num);
+  folio.appendChild(bottom);
+  return folio;
+}
+// Everything printed on a page: quran.com lists an ayah under the page it
+// begins on, and an ayah that begins at the foot of one page and runs onto
+// the next (or is printed wholly on the next, by the print's own breaks) is
+// listed with the page before - so that page's list is asked for too, and
+// what of it is printed here is taken.
+function fetchMushafPageWords(page) {
+  if (!page) return Promise.resolve(null);
+  return Promise.all([page > 1 ? fetchMushafPageLines(page - 1) : null, fetchMushafPageLines(page)]).then(([prev, cur]) => {
+    if (!cur) return null;
+    const seen = new Set(cur.map((v) => v.verse_key));
+    const carried = (prev || []).filter((v) => !seen.has(v.verse_key) && (v.words || []).some((w) => w.page_number === page));
+    return [...carried, ...cur];
+  });
+}
+// The quarter that begins on a page, and the line it begins on.
+function mushafPageRub(verses, page) {
+  for (const v of verses || []) {
+    const n = MUSHAF_RUB_STARTS.get(v.verse_key);
+    const w = (v.words || [])[0];
+    if (n && w && w.line_number && (!w.page_number || !page || w.page_number === page)) return { n, line: w.line_number };
+  }
+  return null;
+}
+// The surah a page is headed with: the one its first line belongs to.
+function mushafPageSurah(verses) {
+  const v = verses && verses[0];
+  return v ? Number(String(v.verse_key).split(":")[0]) : null;
+}
+// The wird reader's page: every word shown, on its printed line.
+function buildReaderLines(page, verses, qcf) {
+  const lines = document.createElement("div");
+  lines.className = `mf-lines${qcf ? " mf-qcf" : ""}${page <= 2 ? " mf-opening" : ""}`;
+  if (qcf) lines.style.setProperty("--qcf-font", `"qcf-p${page}"`);
+  const rows = new Map();
+  const row = (line, kind) => {
+    if (!(line >= 1 && line <= MUSHAF_LINES)) return null;
+    let r = rows.get(line);
+    if (!r) { r = document.createElement("div"); r.className = `mushaf-line mushaf-line-${kind}`; r.dataset.kind = kind; rows.set(line, r); }
+    return r.dataset.kind === kind ? r : null;
+  };
+  for (const v of verses) {
+    const [surah, ayah] = String(v.verse_key || "").split(":").map(Number);
+    const words = (v.words || []).filter((w) => !w.page_number || w.page_number === page);
+    const first = words.find((w) => w.line_number);
+    if (!first) continue;
+    const hasBasmala = ayah === 1 && surah !== 1 && surah !== 9;
+    if (ayah === 1 && v.words[0] === first) {
+      const frame = row(first.line_number - (hasBasmala ? 2 : 1), "surah");
+      if (frame) frame.innerHTML = `<div class="mushaf-surah-frame">${surahDisplayName(surah)}</div>`;
+      if (hasBasmala) { const b = row(first.line_number - 1, "basmala"); if (b) b.innerHTML = `<span class="mf-basmala">${BASMALA_TEXT}</span>`; }
+    }
+    for (const w of words) {
+      const r = row(w.line_number, "words");
+      if (!r) continue;
+      const span = document.createElement("span");
+      const end = w.char_type_name === "end";
+      span.className = end ? "mf-w mf-end" : "mf-w";
+      if (qcf) span.textContent = w.code_v2 || "";
+      else if (end) span.appendChild(mushafAyahMark(ayah));
+      else span.textContent = w.text_uthmani || w.text || "";
+      r.appendChild(span);
+    }
+  }
+  const used = [...rows.keys()];
+  const last = page <= 2 ? Math.max(...used) : MUSHAF_LINES;
+  for (let line = 1; line <= last; line++) {
+    let r = rows.get(line);
+    if (!r) { r = document.createElement("div"); r.className = "mushaf-line mushaf-line-empty"; }
+    lines.appendChild(r);
+  }
+  return lines;
+}
+// One size for a page's lines: the largest at which its widest line fits.
+function fitMushafLines(lines) {
+  if (!lines || !lines.isConnected) return;
+  const ws = [...lines.querySelectorAll(".mushaf-line-words")];
+  if (!ws.length) return;
+  lines.style.setProperty("--mf-scale", "1");
+  lines.classList.add("measuring");
+  const widest = Math.max(...ws.map((l) => l.getBoundingClientRect().width));
+  lines.classList.remove("measuring");
+  const avail = lines.clientWidth;
+  if (!avail || !widest) return;
+  lines.style.setProperty("--mf-scale", Math.min(1.8, (avail / widest) * 0.985).toFixed(4));
+}
+
 async function layOutReciteSheet(sheet) {
   if (!sheet || sheet.lined || sheet.laying || !sheet.page) return;
   if (RECITE_SIZES[reciteSizeLevel()]) return;
   sheet.laying = true;
-  const verses = await fetchMushafPageLines(sheet.page);
+  const [verses, qcf] = await Promise.all([fetchMushafPageWords(sheet.page),
+    Promise.race([loadQcfFont(sheet.page), new Promise((r) => setTimeout(() => r(false), 8000))])]);
   sheet.laying = false;
   if (!verses || !reciteSheets.includes(sheet) || sheet.lined) return;
-  const rows = mushafRowsFor(sheet, verses);
+  const rows = mushafRowsFor(sheet, verses, qcf);
   if (!rows) return;
   sheet.textEl.replaceChildren(...rows);
   sheet.textEl.classList.add("recite-lined");
+  if (qcf) { sheet.textEl.classList.add("mf-qcf"); sheet.textEl.style.setProperty("--qcf-font", `"qcf-p${sheet.page}"`); }
+  // The quarter of a hizb that begins on this page, at its line.
+  const rub = mushafPageRub(verses, sheet.page);
+  if (rub && sheet.folio && !sheet.folio.querySelector(".mf-rub")) {
+    const tab = document.createElement("span");
+    tab.className = "mf-rub";
+    const r = rubLabel(rub.n);
+    tab.innerHTML = `${r.head ? `<small>${r.head}</small>` : ""}<b>الحزب</b><span>${r.hizb}</span>`;
+    tab.style.setProperty("--rub-line", String(rub.line));
+    sheet.folio.appendChild(tab);
+  }
   sheet.lined = true;
   fitReciteSheet(sheet);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitReciteSheet(sheet));
@@ -10216,12 +10420,18 @@ async function layOutReciteSheet(sheet) {
 // The page's fifteen lines, built from the slots already on it - moved, not
 // remade, so everything they carry (their state, their taps) goes with them.
 // Null whenever the two texts do not agree on this page.
-function mushafRowsFor(sheet, verses) {
+function mushafRowsFor(sheet, verses, qcf = false) {
   const planOf = new Map();
   for (let ai = sheet.from; ai <= sheet.to; ai++) planOf.set(recitePlan[ai].key, ai);
+  const inPlan = new Set(recitePlan.map((a) => a.key));
+  // The app's page numbers and the print's are not always the same page: a
+  // word printed on the page before (or after) is set on a line of its own
+  // before (after) the fifteen, so nothing of the plan is lost or reordered.
+  const lineOf = (w) => !w.page_number || w.page_number === sheet.page ? w.line_number
+    : w.page_number < sheet.page ? w.line_number - 200 : w.line_number + 200;
   const rows = new Map();
   const row = (line, kind) => {
-    if (!(line >= 1 && line <= MUSHAF_LINES)) return null;
+    if (!(line >= 1 && line <= MUSHAF_LINES) && !(line < -100 || line > 100)) return null;
     let r = rows.get(line);
     if (!r) {
       r = document.createElement("div");
@@ -10247,9 +10457,13 @@ function mushafRowsFor(sheet, verses) {
   const filler = (text) => {
     const span = document.createElement("span");
     span.className = "recite-slot recite-filler-word";
-    span.innerHTML = `<span class="recite-word">${text}</span>`;
+    span.innerHTML = `<span class="recite-word"></span>`;
+    span.firstElementChild.textContent = text;
     return span;
   };
+  // In the page's own font each word is its glyph (code_v2); the word's
+  // text stays with it, for the ear and for what is read aloud.
+  const glyphs = [];
   // Nothing already on the page is moved until the whole page is known to
   // fit: a page abandoned halfway would have lost its words.
   const moves = [];
@@ -10259,8 +10473,10 @@ function mushafRowsFor(sheet, verses) {
     const words = (v.words || []).filter((w) => w.char_type_name === "word");
     const end = (v.words || []).find((w) => w.char_type_name === "end");
     if (!words.length || words.some((w) => !w.line_number)) return null;
-    const firstLine = words[0].line_number;
     const ai = planOf.get(v.verse_key);
+    // Not this sheet's: shown on its own sheet, not again here.
+    if (ai == null && inPlan.has(v.verse_key)) continue;
+    const firstLine = lineOf(words[0]);
     const a = ai == null ? null : recitePlan[ai];
     const hasBasmala = ayah === 1 && surah !== 1 && surah !== 9;
     if (ayah === 1) {
@@ -10281,13 +10497,15 @@ function mushafRowsFor(sheet, verses) {
         const slot = reciteSlotEls[reciteIndexOfFlat(ai, wi)];
         const seg = wi < extra
           ? segment(firstLine - 1, "basmala", ai, a.notInPlan)
-          : segment(words[wi - extra].line_number, "words", ai, a.notInPlan);
+          : segment(lineOf(words[wi - extra]), "words", ai, a.notInPlan);
         if (!slot || !seg) return null;
         moves.push([seg, slot]);
+        if (qcf && wi >= extra && words[wi - extra].code_v2) glyphs.push([slot, words[wi - extra].code_v2]);
       }
-      const markSeg = segment(end ? end.line_number : words[words.length - 1].line_number, "words", ai, a.notInPlan);
+      const markSeg = segment(lineOf(end || words[words.length - 1]), "words", ai, a.notInPlan);
       if (!markSeg || !reciteBadgeEls[ai]) return null;
       moves.push([markSeg, reciteBadgeEls[ai]]);
+      if (qcf && end && end.code_v2) glyphs.push([reciteBadgeEls[ai], end.code_v2, true]);
       placed++;
     } else {
       // The rest of the page, around what is being recited: there, faint, so
@@ -10296,27 +10514,42 @@ function mushafRowsFor(sheet, verses) {
         const seg = segment(firstLine - 1, "basmala", null, false);
         if (seg) BASMALA_TEXT.split(" ").forEach((w) => seg.appendChild(filler(w)));
       }
+      if (words[0].page_number && words[0].page_number !== sheet.page) continue;
       for (const w of words) {
+        if (w.page_number && w.page_number !== sheet.page) continue;
         const seg = segment(w.line_number, "words", null, false);
         if (!seg) return null;
-        seg.appendChild(filler(w.text_uthmani || w.text || ""));
+        seg.appendChild(filler(qcf && w.code_v2 ? w.code_v2 : (w.text_uthmani || w.text || "")));
       }
-      const seg = segment(end ? end.line_number : words[words.length - 1].line_number, "words", null, false);
-      if (seg) seg.appendChild(mushafAyahMark(ayah));
+      const seg = end && end.page_number && end.page_number !== sheet.page ? null
+        : segment(end ? end.line_number : words[words.length - 1].line_number, "words", null, false);
+      if (seg) {
+        if (qcf && end && end.code_v2) { const m = document.createElement("span"); m.className = "mf-end"; m.textContent = end.code_v2; seg.appendChild(m); }
+        else seg.appendChild(mushafAyahMark(ayah));
+      }
     }
   }
   if (placed !== sheet.to - sheet.from + 1) return null;
   moves.forEach(([seg, node]) => seg.appendChild(node));
+  for (const [el, code, mark] of glyphs) {
+    if (mark) { el.classList.add("mf-end"); el.replaceChildren(document.createTextNode(code)); continue; }
+    el.dataset.glyph = code;
+    const w = el.firstElementChild;
+    if (w) { w.textContent = code; w.dataset.marked = ""; }
+  }
   // The opening two pages are short and set in the middle; every other page
   // has all fifteen lines, and an empty one keeps its place.
-  const used = [...rows.keys()];
+  const used = [...rows.keys()].filter((l) => l >= 1 && l <= MUSHAF_LINES);
   const last = sheet.page <= 2 ? Math.max(...used) : MUSHAF_LINES;
   const out = [];
+  const outside = (keep) => [...rows.keys()].filter(keep).sort((a, b) => a - b).map((l) => { const r = rows.get(l); r.classList.add("mushaf-line-spill"); return r; });
+  out.push(...outside((l) => l < -100));
   for (let line = 1; line <= last; line++) {
     const r = rows.get(line) || document.createElement("div");
     if (!rows.has(line)) r.className = "mushaf-line mushaf-line-empty";
     out.push(r);
   }
+  out.push(...outside((l) => l > 100));
   return out;
 }
 
@@ -10519,7 +10752,9 @@ function paintSlot(idx, delay = 0) {
   }
   // A wrong letter or vowel is shown on the letter itself, with its marks.
   // The word's text is not changed - only which part of it is coloured.
-  if (w) {
+  if (w && el.dataset.glyph) {
+    if (w.textContent !== el.dataset.glyph) w.textContent = el.dataset.glyph;
+  } else if (w) {
     const flags = (vowel || maybe) ? reciteHarakat.filter((h) => h.idx === idx && (vowel ? h.sure : !h.sure)) : [];
     const word = reciteFlat[idx].w;
     const html = flags.length ? lahnWordHTML(word, flags) : "";

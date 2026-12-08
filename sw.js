@@ -55,7 +55,7 @@ const SHELL = [
 ];
 
 const DATA_HOSTS = ["api.alquran.cloud", "api.quran.com"];
-const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com"];
+const FONT_HOSTS = ["fonts.googleapis.com", "fonts.gstatic.com", "static.qurancdn.com"];
 const AUDIO_HOSTS = ["cdn.islamic.network"];
 const MODEL_HOSTS = ["cdn.jsdelivr.net"];
 const AUDIO_MAX_ENTRIES = 400;
