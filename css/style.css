@@ -7614,58 +7614,158 @@ main#app { transition: opacity .18s ease; }
 .mushaf-reader-overlay .mushaf-folio { padding: 14px 3px; }
 .mushaf-reader-overlay .mf-page { padding: 10px 5px 9px; border-left-width: 2px; border-right-width: 2px; }
 
-/* ── صفحة المصحف بالإطار الأخضر ─────────────────────────────────────────────
-   As in the green Mushaf: a wide mint band all round the page with a wavy
-   (scalloped) outer edge, the juz and the surah written plainly in the band
-   above the page and its number in the band below; a white page inside a
-   fine green line; each surah's head a full-width green band with a white
-   cartouche in its middle; each ayah's number in a small mint circle.
-   (--mf-navy and --mf-gold are kept as the frame's line colours for the
-   rules above that still use them.) */
+/* ── صفحة المصحف: ثلاث زخارف خضراء ──────────────────────────────────────────
+   The printed page in one of three green frames, picked by data-mframe on
+   the root (mushafFrameChoice):
+     1 - mint: a wide mint band with a wavy edge (the green Mushaf's page);
+     2 - stars: a deep green band of eight-pointed stars, lines of gold;
+     3 - double: a pale band, the page in a double green line with dots at
+         its corners.
+   In each the juz and the surah are written in the band above the page and
+   its number in the band below; the band is tall enough for their vowels.
+   (--mf-navy and --mf-gold stay the frame's line colours for the rules above
+   that still use them.) */
 :root {
-  --mf-ground: #cfe9d6;
-  --mf-band: #b2dcbf;
-  --mf-band-edge: #9ccdaa;
-  --mf-line: #8fc49f;
-  --mf-paper: #fdfefc;
-  --mf-dot: #c6e6cf;
-  --mf-dot-ink: #1f3d2b;
-  --mf-label: #2c4a37;
-  --mf-navy: #2f7a4f;
-  --mf-gold: #8fc49f;
-  --mf-ink: var(--text);
+  --mf-ground: #cfe9d6; --mf-band: #b2dcbf; --mf-band-edge: #9ccdaa; --mf-line: #8fc49f;
+  --mf-paper: #fdfefc; --mf-dot: #c6e6cf; --mf-dot-ring: transparent; --mf-dot-ink: #1f3d2b;
+  --mf-label: #2c4a37; --mf-navy: #2f7a4f; --mf-gold: #8fc49f; --mf-ink: var(--text);
   --mf-rule: color-mix(in srgb, #8fc49f 60%, transparent);
 }
-/* By night: a deep green band, a dark page, the numbers light. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]):not([data-scheme="light"]),
   :root[data-theme="default"]:not([data-scheme="light"]) {
     --mf-ground: #1d3a29; --mf-band: #2a5a3d; --mf-band-edge: #3b7352; --mf-line: #3f7d56;
     --mf-paper: color-mix(in srgb, var(--surface) 92%, #2f7a4f);
-    --mf-dot: #2a5a3d; --mf-dot-ink: #d6f0de; --mf-label: #bfe3cb;
-    --mf-navy: #8fd4a8; --mf-gold: #3f7d56;
-    --mf-rule: color-mix(in srgb, #3f7d56 60%, transparent);
+    --mf-dot: #2a5a3d; --mf-dot-ring: transparent; --mf-dot-ink: #d6f0de; --mf-label: #bfe3cb;
+    --mf-navy: #8fd4a8; --mf-gold: #3f7d56; --mf-rule: color-mix(in srgb, #3f7d56 60%, transparent);
   }
 }
-:root:not([data-theme])[data-scheme="dark"],
-:root[data-theme="default"][data-scheme="dark"],
+:root:not([data-theme])[data-scheme="dark"], :root[data-theme="default"][data-scheme="dark"],
 :root[data-theme="night"], :root[data-theme="forest"], :root[data-theme="lastthird"] {
   --mf-ground: #1d3a29; --mf-band: #2a5a3d; --mf-band-edge: #3b7352; --mf-line: #3f7d56;
   --mf-paper: color-mix(in srgb, var(--surface) 92%, #2f7a4f);
-  --mf-dot: #2a5a3d; --mf-dot-ink: #d6f0de; --mf-label: #bfe3cb;
-  --mf-navy: #8fd4a8; --mf-gold: #3f7d56;
-  --mf-rule: color-mix(in srgb, #3f7d56 60%, transparent);
+  --mf-dot: #2a5a3d; --mf-dot-ring: transparent; --mf-dot-ink: #d6f0de; --mf-label: #bfe3cb;
+  --mf-navy: #8fd4a8; --mf-gold: #3f7d56; --mf-rule: color-mix(in srgb, #3f7d56 60%, transparent);
+}
+/* 2 - stars */
+:root[data-mframe="2"] {
+  --mf-ground: #1f5c3d; --mf-band: #1f5c3d; --mf-band-edge: #c9a24a; --mf-line: #c9a24a;
+  --mf-paper: #fffdf7; --mf-dot: #fffdf7; --mf-dot-ring: #c9a24a; --mf-dot-ink: #1f5c3d;
+  --mf-label: #f3e5b8; --mf-navy: #1f5c3d; --mf-gold: #c9a24a;
+  --mf-rule: color-mix(in srgb, #c9a24a 55%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]):not([data-scheme="light"])[data-mframe="2"],
+  :root[data-theme="default"]:not([data-scheme="light"])[data-mframe="2"] {
+    --mf-ground: #173f2b; --mf-band: #173f2b; --mf-band-edge: #b8933f; --mf-line: #b8933f;
+    --mf-paper: color-mix(in srgb, var(--surface) 94%, #c9a24a);
+    --mf-dot: color-mix(in srgb, var(--surface) 94%, #c9a24a); --mf-dot-ring: #b8933f; --mf-dot-ink: #e9d49a;
+    --mf-label: #ead79f; --mf-navy: #e9d49a; --mf-gold: #b8933f;
+    --mf-rule: color-mix(in srgb, #b8933f 45%, transparent);
+  }
+}
+:root:not([data-theme])[data-scheme="dark"][data-mframe="2"], :root[data-theme="default"][data-scheme="dark"][data-mframe="2"],
+:root[data-theme="night"][data-mframe="2"], :root[data-theme="forest"][data-mframe="2"], :root[data-theme="lastthird"][data-mframe="2"] {
+  --mf-ground: #173f2b; --mf-band: #173f2b; --mf-band-edge: #b8933f; --mf-line: #b8933f;
+  --mf-paper: color-mix(in srgb, var(--surface) 94%, #c9a24a);
+  --mf-dot: color-mix(in srgb, var(--surface) 94%, #c9a24a); --mf-dot-ring: #b8933f; --mf-dot-ink: #e9d49a;
+  --mf-label: #ead79f; --mf-navy: #e9d49a; --mf-gold: #b8933f;
+  --mf-rule: color-mix(in srgb, #b8933f 45%, transparent);
+}
+/* 3 - double */
+:root[data-mframe="3"] {
+  --mf-ground: #e8f3eb; --mf-band: #e8f3eb; --mf-band-edge: #2f7a4f; --mf-line: #2f7a4f;
+  --mf-paper: #fdfefc; --mf-dot: transparent; --mf-dot-ring: #2f7a4f; --mf-dot-ink: #1f3d2b;
+  --mf-label: #2c4a37; --mf-navy: #2f7a4f; --mf-gold: #2f7a4f;
+  --mf-rule: color-mix(in srgb, #2f7a4f 35%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]):not([data-scheme="light"])[data-mframe="3"],
+  :root[data-theme="default"]:not([data-scheme="light"])[data-mframe="3"] {
+    --mf-ground: #1a2f22; --mf-band: #1a2f22; --mf-band-edge: #6fb487; --mf-line: #6fb487;
+    --mf-paper: color-mix(in srgb, var(--surface) 94%, #2f7a4f);
+    --mf-dot: transparent; --mf-dot-ring: #6fb487; --mf-dot-ink: #d6f0de;
+    --mf-label: #bfe3cb; --mf-navy: #8fd4a8; --mf-gold: #6fb487;
+    --mf-rule: color-mix(in srgb, #6fb487 40%, transparent);
+  }
+}
+:root:not([data-theme])[data-scheme="dark"][data-mframe="3"], :root[data-theme="default"][data-scheme="dark"][data-mframe="3"],
+:root[data-theme="night"][data-mframe="3"], :root[data-theme="forest"][data-mframe="3"], :root[data-theme="lastthird"][data-mframe="3"] {
+  --mf-ground: #1a2f22; --mf-band: #1a2f22; --mf-band-edge: #6fb487; --mf-line: #6fb487;
+  --mf-paper: color-mix(in srgb, var(--surface) 94%, #2f7a4f);
+  --mf-dot: transparent; --mf-dot-ring: #6fb487; --mf-dot-ink: #d6f0de;
+  --mf-label: #bfe3cb; --mf-navy: #8fd4a8; --mf-gold: #6fb487;
+  --mf-rule: color-mix(in srgb, #6fb487 40%, transparent);
 }
 
-/* The frame: the page sits inside the band, nothing of the frame outside it. */
-.mushaf-folio { padding: 22px 14px; border-radius: 0; box-shadow: none; margin: 0; }
-/* The band: mint, its outer edge a row of shallow arcs on every side - a
-   mask on the band alone, so nothing on top of it is clipped. */
+/* ── The layout, the same in all three ── */
+/* The band: tall enough above and below for the juz, the surah and the
+   page's number with their vowels; narrow at the sides, so the lines are as
+   large as the width allows. The page is never shrunk to the screen's
+   height: a long page scrolls. */
+.mushaf-folio { padding: 30px 11px 28px; border-radius: 0; box-shadow: none; margin: 0; }
+.mf-ground { display: block; border-radius: 0; background: var(--mf-ground); }
+.mf-page, .mushaf-folio .mf-page {
+  background: var(--mf-paper);
+  border: 1px solid var(--mf-line);
+  box-shadow: none; outline: none;
+  padding: 6px 3px;
+}
+.mf-head { top: 2px; left: 16px; right: 16px; height: 26px; align-items: center; }
+.mf-foot { bottom: 1px; height: 25px; align-items: center; transform: none; }
+.mf-cart, .mf-num {
+  height: auto; min-width: 0; padding: 0;
+  background: none; border: none; box-shadow: none;
+  font-family: var(--ayah-font-family, 'Amiri'), serif; font-size: 13px; line-height: 1.7;
+  color: var(--mf-label);
+}
+.mf-cart::before, .mf-cart::after { content: none; }
+.mf-num { font-size: 14px; font-weight: 400; }
+.mf-head .recite-size-btn, .mf-foot .recite-sheet-nav { width: 20px; height: 20px; background: var(--mf-paper); border-color: var(--mf-line); color: var(--mf-dot-ink); }
+.mf-rub { background: var(--mf-paper); border: 1px solid var(--mf-line); box-shadow: none; color: var(--mf-dot-ink); }
+.mushaf-reader-overlay .mf-rub {
+  top: 2px; height: 26px; padding: 0; background: none; border: none;
+  font-size: 12px; line-height: 1.7; color: var(--mf-label);
+}
+.mushaf-reader-overlay .mf-rub small, .mushaf-reader-overlay .mf-rub span { font-size: 12px; }
+/* A surah's head: a band the page's width, a cartouche in its middle. */
+.mf-lines .mushaf-surah-frame, .recite-lined .mushaf-surah-frame {
+  height: 1.55em; margin: .08em -3px;
+  background: var(--mf-band); box-shadow: none; border: none;
+  color: var(--mf-ink); font-size: .7em;
+}
+.mf-lines .mushaf-surah-frame::before, .mf-lines .mushaf-surah-frame::after,
+.recite-lined .mushaf-surah-frame::before, .recite-lined .mushaf-surah-frame::after {
+  clip-path: polygon(0 50%, .45em 22%, 1.1em 4%, 1.6em 0, calc(100% - 1.6em) 0, calc(100% - 1.1em) 4%, calc(100% - .45em) 22%, 100% 50%,
+                     calc(100% - .45em) 78%, calc(100% - 1.1em) 96%, calc(100% - 1.6em) 100%, 1.6em 100%, 1.1em 96%, .45em 78%);
+}
+.mf-lines .mushaf-surah-frame::before, .recite-lined .mushaf-surah-frame::before { inset: .16em 28%; background: var(--mf-band-edge); }
+.mf-lines .mushaf-surah-frame::after, .recite-lined .mushaf-surah-frame::after {
+  inset: calc(.16em + 1.2px) calc(28% + 1.8px); background: var(--mf-paper); box-shadow: none;
+}
+/* The ayah's number in a small circle (the reader: buildReaderLines). */
+.mf-lines .mf-dot {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 2em; height: 2em; margin-inline: .35em; border-radius: 50%;
+  vertical-align: middle;
+  background: var(--mf-dot); color: var(--mf-dot-ink);
+  box-shadow: inset 0 0 0 1.4px var(--mf-dot-ring);
+  font-family: "Tajawal", system-ui, sans-serif; font-weight: 500;
+  font-size: .5em; line-height: 1;
+}
+/* On the recite page the printed rosette stays (its words are the slots
+   being recited), in the frame's colour. */
+.recite-lined .mushaf-ayah-mark, .recite-lined.mf-qcf .mushaf-ayah-mark.mf-end { color: var(--mf-navy); }
+/* The wird reader. */
+.mushaf-reader-overlay.has-folio .reader-sheet { padding-inline: 3px; }
+.mushaf-reader-overlay .mushaf-folio { padding: 30px 11px 28px; }
+.mushaf-reader-overlay .mf-page { padding: 6px 3px; border-width: 1px; }
+.mushaf-reader-overlay .mf-head { top: 2px; left: 16px; right: 16px; }
+.mushaf-reader-overlay .mf-lines .mushaf-line { min-height: 1.8em; line-height: 1.8; }
+
+/* ── 1 - mint: the band's outer edge a row of shallow arcs on every side ── */
 .mf-ground {
   --wx: 6px; --wy: 4px;
-  display: block;
-  border-radius: 0;
-  background: var(--mf-ground);
   -webkit-mask:
     radial-gradient(ellipse var(--wx) var(--wy) at 50% 100%, #000 96%, #0000 100%) 0 0 / calc(2 * var(--wx)) var(--wy) round no-repeat,
     radial-gradient(ellipse var(--wx) var(--wy) at 50% 0, #000 96%, #0000 100%) 0 100% / calc(2 * var(--wx)) var(--wy) round no-repeat,
@@ -7679,72 +7779,44 @@ main#app { transition: opacity .18s ease; }
     radial-gradient(ellipse var(--wy) var(--wx) at 0 50%, #000 96%, #0000 100%) 100% 0 / var(--wy) calc(2 * var(--wx)) no-repeat round,
     linear-gradient(#000 0 0) 50% 50% / calc(100% - 2 * var(--wy) + 1px) calc(100% - 2 * var(--wy) + 1px) no-repeat;
 }
-/* The page: white, one fine green line round it. */
-.mf-page, .mushaf-folio .mf-page {
-  background: var(--mf-paper);
-  border: 1px solid var(--mf-line);
-  box-shadow: none;
-  padding: 6px 4px;
-}
-/* The juz and the surah written in the band above the page, the page's
-   number in the band below - plain words, no tabs. */
-.mf-head { top: 0; left: 18px; right: 18px; height: 22px; align-items: center; }
-.mf-foot { bottom: 0; height: 22px; align-items: center; transform: none; }
-.mf-cart, .mf-num {
-  height: auto; min-width: 0; padding: 0;
-  background: none; border: none; box-shadow: none;
-  font-family: var(--ayah-font-family, 'Amiri'), serif; font-size: 13px; line-height: 1;
-  color: var(--mf-label);
-}
-.mf-cart::before, .mf-cart::after { content: none; }
-.mf-num { font-size: 13.5px; font-weight: 400; }
-.mf-head .recite-size-btn, .mf-foot .recite-sheet-nav { width: 20px; height: 20px; background: var(--mf-paper); border-color: var(--mf-line); color: var(--mf-navy); }
-/* The hizb: on the recite page a small tab at the side by its line, in the
-   band's colours; in the reader, plain words at the head's middle. */
-.mf-rub { background: var(--mf-paper); border: 1px solid var(--mf-line); box-shadow: none; color: var(--mf-label); }
-.mushaf-reader-overlay .mf-rub {
-  top: 0; height: 22px; padding: 0; background: none; border: none;
-  font-size: 12px; color: var(--mf-label);
-}
-.mushaf-reader-overlay .mf-rub small, .mushaf-reader-overlay .mf-rub span { font-size: 12px; }
-/* A surah's head: a green band the page's width, and in its middle a white
-   cartouche with tapered, pointed ends holding the name. */
-.mf-lines .mushaf-surah-frame, .recite-lined .mushaf-surah-frame {
-  height: 1.55em; margin: .08em -4px;
-  background: var(--mf-band);
-  box-shadow: none;
-  color: var(--mf-ink);
-  font-size: .7em;
-}
-.mf-lines .mushaf-surah-frame::before, .mf-lines .mushaf-surah-frame::after,
-.recite-lined .mushaf-surah-frame::before, .recite-lined .mushaf-surah-frame::after {
-  clip-path: polygon(0 50%, .45em 22%, 1.1em 4%, 1.6em 0, calc(100% - 1.6em) 0, calc(100% - 1.1em) 4%, calc(100% - .45em) 22%, 100% 50%,
-                     calc(100% - .45em) 78%, calc(100% - 1.1em) 96%, calc(100% - 1.6em) 100%, 1.6em 100%, 1.1em 96%, .45em 78%);
-}
-.mf-lines .mushaf-surah-frame::before, .recite-lined .mushaf-surah-frame::before {
-  inset: .16em 28%; background: var(--mf-band-edge);
-}
-.mf-lines .mushaf-surah-frame::after, .recite-lined .mushaf-surah-frame::after {
-  inset: calc(.16em + 1px) calc(28% + 1.5px); background: var(--mf-paper); box-shadow: none;
-}
-/* The ayah's number in a small mint circle (the reader: buildReaderLines). */
-.mf-lines .mf-dot {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 2em; height: 2em; margin-inline: .35em; border-radius: 50%;
-  vertical-align: middle;
-  background: var(--mf-dot); color: var(--mf-dot-ink);
-  font-family: "Tajawal", system-ui, sans-serif; font-weight: 500;
-  font-size: .5em; line-height: 1;
-}
-/* On the recite page the printed rosette stays (its words are the slots
-   being recited), in green. */
-.recite-lined .mushaf-ayah-mark, .recite-lined.mf-qcf .mushaf-ayah-mark.mf-end { color: var(--mf-navy); }
+:root[data-mframe="2"] .mf-ground, :root[data-mframe="3"] .mf-ground { -webkit-mask: none; mask: none; }
 
-/* The wird reader: the whole frame on the screen - a margin at the sides so
-   no edge of it touches the screen's, and the lines sized to the width and,
-   where the screen is short, to the height too (fitMushafLines). */
-.mushaf-reader-overlay.has-folio .reader-sheet { padding-inline: 3px; }
-.mushaf-reader-overlay .mushaf-folio { padding: 22px 14px; }
-.mushaf-reader-overlay .mf-page { padding: 6px 4px; border-width: 1px; }
-.mushaf-reader-overlay .mf-head { top: 0; left: 18px; right: 18px; }
-.mushaf-reader-overlay .mf-lines .mushaf-line { min-height: 1.8em; line-height: 1.8; }
+/* ── 2 - stars: a lattice of eight-pointed stars in faint gold on deep
+   green, a gold line at the band's edge and two round the page; the
+   surah's head the same band, its cartouche edged in gold; the ayah's
+   number in a gold ring. ── */
+:root[data-mframe="2"] .mf-ground,
+:root[data-mframe="2"] .mf-lines .mushaf-surah-frame,
+:root[data-mframe="2"] .recite-lined .mushaf-surah-frame {
+  background-color: var(--mf-ground);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 18 18'%3E%3Cg fill='none' stroke='%23e3c77a' stroke-opacity='.5' stroke-width='.8'%3E%3Crect x='4.5' y='4.5' width='9' height='9'/%3E%3Crect x='4.5' y='4.5' width='9' height='9' transform='rotate(45 9 9)'/%3E%3C/g%3E%3Ccircle cx='0' cy='0' r='1.2' fill='%23e3c77a' fill-opacity='.5'/%3E%3Ccircle cx='18' cy='0' r='1.2' fill='%23e3c77a' fill-opacity='.5'/%3E%3Ccircle cx='0' cy='18' r='1.2' fill='%23e3c77a' fill-opacity='.5'/%3E%3Ccircle cx='18' cy='18' r='1.2' fill='%23e3c77a' fill-opacity='.5'/%3E%3C/svg%3E");
+  background-size: 18px 18px;
+  background-position: center;
+}
+:root[data-mframe="2"] .mf-ground { box-shadow: inset 0 0 0 2px var(--mf-ground), inset 0 0 0 3px var(--mf-gold); }
+:root[data-mframe="2"] .mf-page { border: 1.5px solid var(--mf-gold); outline: 1px solid var(--mf-gold); outline-offset: 2px; }
+:root[data-mframe="2"] .mf-cart, :root[data-mframe="2"] .mf-num, :root[data-mframe="2"] .mushaf-reader-overlay .mf-rub {
+  text-shadow: 0 0 3px var(--mf-ground), 0 0 3px var(--mf-ground);
+}
+
+/* ── 3 - double: a plain pale band, the page in a double green line with a
+   fine line outside it and a dot at each corner; the surah's head a pale
+   band between two lines, its cartouche round-ended; the ayah's number in
+   a green ring. ── */
+:root[data-mframe="3"] .mf-page { border: 3px double var(--mf-line); outline: 1px solid var(--mf-line); outline-offset: 3px; }
+:root[data-mframe="3"] .mf-page::before {
+  content: ""; position: absolute; inset: -9px; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(circle, var(--mf-line) 3px, #0000 3.6px) 0 0 / 9px 9px no-repeat,
+    radial-gradient(circle, var(--mf-line) 3px, #0000 3.6px) 100% 0 / 9px 9px no-repeat,
+    radial-gradient(circle, var(--mf-line) 3px, #0000 3.6px) 0 100% / 9px 9px no-repeat,
+    radial-gradient(circle, var(--mf-line) 3px, #0000 3.6px) 100% 100% / 9px 9px no-repeat;
+}
+:root[data-mframe="3"] .mf-lines .mushaf-surah-frame,
+:root[data-mframe="3"] .recite-lined .mushaf-surah-frame {
+  border-block: 1px solid var(--mf-line);
+}
+:root[data-mframe="3"] .mf-lines .mushaf-surah-frame::before, :root[data-mframe="3"] .mf-lines .mushaf-surah-frame::after,
+:root[data-mframe="3"] .recite-lined .mushaf-surah-frame::before, :root[data-mframe="3"] .recite-lined .mushaf-surah-frame::after {
+  clip-path: none; border-radius: 999px;
+}

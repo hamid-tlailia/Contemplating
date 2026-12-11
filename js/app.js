@@ -10404,22 +10404,7 @@ function fitMushafLines(lines) {
   lines.classList.remove("measuring");
   const avail = lines.clientWidth;
   if (!avail || !widest) return;
-  let scale = Math.min(1.8, (avail / widest) * 0.97);
-  lines.style.setProperty("--mf-scale", scale.toFixed(4));
-  // In the wird reader the whole page, frame and all, is meant to be on the
-  // screen: where it is taller than the room it has, its lines are made
-  // smaller to fit - but never below 86% of the size the width allows, so
-  // the text stays large (a very short screen scrolls instead).
-  const body = lines.closest(".mushaf-reader-body");
-  const folio = lines.closest(".mushaf-folio");
-  if (!body || !folio) return;
-  const room = body.clientHeight;
-  const tall = folio.getBoundingClientRect().height;
-  if (!(room > 0) || tall <= room) return;
-  const own = lines.getBoundingClientRect().height;
-  if (!own) return;
-  const fit = (scale * (room - (tall - own) - 2)) / own;
-  scale = Math.max(scale * 0.86, fit);
+  const scale = Math.min(1.8, (avail / widest) * 0.97);
   lines.style.setProperty("--mf-scale", scale.toFixed(4));
 }
 
@@ -14857,9 +14842,24 @@ function finishReviewOrChallenge() {
 
 const FONT_SIZES = { small: "1.4rem", medium: "1.8rem", large: "2.2rem", xlarge: "2.6rem" };
 
+// Which of the three frames the printed page wears, to choose among them:
+// ?frame=1, 2 or 3 in the address picks one and this device keeps it.
+const MUSHAF_FRAMES = ["1", "2", "3"];
+function mushafFrameChoice() {
+  let f = null;
+  try { f = new URLSearchParams(location.search).get("frame"); } catch {}
+  if (MUSHAF_FRAMES.includes(f)) {
+    try { localStorage.setItem("tadabbur_mframe", f); } catch {}
+    return f;
+  }
+  try { f = localStorage.getItem("tadabbur_mframe"); } catch {}
+  return MUSHAF_FRAMES.includes(f) ? f : "1";
+}
+
 function applyTheme() {
   const root = document.documentElement;
   root.dataset.theme = state.theme;
+  root.dataset.mframe = mushafFrameChoice();
   // The default theme tracks the phone's light/dark setting; "light"/"dark"
   // pin it instead. The named themes are explicit choices, so they ignore it.
   if (state.colorScheme && state.colorScheme !== "system") {
