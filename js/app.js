@@ -9264,11 +9264,12 @@ function openReciteSession(preset) {
     showToast("متصفّحك لا يدعم الاستماع — جرّب كروم على أندرويد أو سفاري على آيفون.", "error");
     return;
   }
-  if (memorizedAyahsInOrder().length < 1) {
-    showToast("احفظ آيةً واحدة على الأقل ليكون على الصفحة ما يُسمَّع.", "error");
-    return;
-  }
-  reciteScope = preset || { kind: "all", surah: null, from: null, to: null };
+  // Nothing memorized yet: the page still opens, with «من أي موضع» alone -
+  // read from anywhere and the page finds where (renderReciteScope).
+  const nothingYet = memorizedAyahsInOrder().length < 1;
+  reciteScope = nothingYet
+    ? { kind: "anywhere", items: null, surah: null, from: null, to: null }
+    : (preset || { kind: "all", surah: null, from: null, to: null });
   document.getElementById("recite-overlay").classList.remove("modal-closed");
   showReciteSetup();
   if (reciteScope.kind === "surah") loadReciteSurahText(reciteScope.surah).then(renderReciteScope);
@@ -9388,6 +9389,24 @@ function renderReciteScope() {
     renderReciteScope();
   });
   box.appendChild(any);
+
+  // A reciter with nothing memorized yet has only this one way in; the lead
+  // line says so instead of asking them to choose.
+  const lead = document.querySelector("#recite-setup > .muted");
+  if (lead) {
+    if (!lead.dataset.text) lead.dataset.text = lead.textContent;
+    lead.textContent = all
+      ? lead.dataset.text
+      : "لم تحفظ آيات في التطبيق بعد. اقرأ من حفظك من أي سورة شئت، وأعرف أنا موضعك.";
+  }
+  if (!all) {
+    reciteScope = { kind: "anywhere", items: null, surah: null, from: null, to: null };
+    any.classList.add("active");
+    document.getElementById("recite-range").classList.add("hidden");
+    document.getElementById("recite-range-note").classList.add("hidden");
+    updateReciteCount();
+    return;
+  }
 
   const addBtn = (label, sub, active, onClick) => {
     const b = document.createElement("button");
