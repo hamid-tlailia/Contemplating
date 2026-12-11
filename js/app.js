@@ -10374,9 +10374,11 @@ function buildReaderLines(page, verses, qcf) {
       if (!r) continue;
       const span = document.createElement("span");
       const end = w.char_type_name === "end";
-      span.className = end ? "mf-w mf-end" : "mf-w";
-      if (qcf) span.textContent = w.code_v2 || "";
-      else if (end) span.appendChild(mushafAyahMark(ayah));
+      // The ayah's end: its number in a small circle, as in the green
+      // Mushaf (the font's own rosette is kept on the recite page).
+      span.className = end ? "mf-w mf-end mf-dot" : "mf-w";
+      if (end) span.textContent = ARABIC_DIGITS(ayah);
+      else if (qcf) span.textContent = w.code_v2 || "";
       else span.textContent = w.text_uthmani || w.text || "";
       r.appendChild(span);
     }
