@@ -10273,13 +10273,13 @@ function rubLabel(rub) {
   const hizb = Math.ceil(rub / 4), q = (rub - 1) % 4;
   return { head: ["", "ربع", "نصف", "ثلاثة أرباع"][q], hizb: ARABIC_DIGITS(hizb) };
 }
-// The frame around a page's lines: the knotwork, the two cartouches at its
-// head, the quarter's tab at its side (where a quarter begins on it, by its
-// line), the number at its foot. `body` is the page's lines.
+// The frame around a page's lines: the green scalloped ground, the two
+// cartouches at its head, the quarter's tab at its side (where a quarter
+// begins on it, by its line), the number at its foot. `body` is the page's lines.
 function mushafFolio({ page, surahName, juz, rub, body, middle = null, foot = null }) {
   const folio = document.createElement("div");
   folio.className = "mushaf-folio";
-  folio.insertAdjacentHTML("afterbegin", '<svg class="mf-ground" aria-hidden="true" focusable="false"><rect width="100%" height="100%" fill="url(#mf-knot)"/></svg>');
+  folio.insertAdjacentHTML("afterbegin", '<span class="mf-ground" aria-hidden="true"></span>');
   const head = document.createElement("div");
   head.className = "mf-head";
   const juzEl = document.createElement("span");
@@ -10402,7 +10402,23 @@ function fitMushafLines(lines) {
   lines.classList.remove("measuring");
   const avail = lines.clientWidth;
   if (!avail || !widest) return;
-  lines.style.setProperty("--mf-scale", Math.min(1.8, (avail / widest) * 0.97).toFixed(4));
+  let scale = Math.min(1.8, (avail / widest) * 0.97);
+  lines.style.setProperty("--mf-scale", scale.toFixed(4));
+  // In the wird reader the whole page, frame and all, is meant to be on the
+  // screen: where it is taller than the room it has, its lines are made
+  // smaller to fit - but never below 86% of the size the width allows, so
+  // the text stays large (a very short screen scrolls instead).
+  const body = lines.closest(".mushaf-reader-body");
+  const folio = lines.closest(".mushaf-folio");
+  if (!body || !folio) return;
+  const room = body.clientHeight;
+  const tall = folio.getBoundingClientRect().height;
+  if (!(room > 0) || tall <= room) return;
+  const own = lines.getBoundingClientRect().height;
+  if (!own) return;
+  const fit = (scale * (room - (tall - own) - 2)) / own;
+  scale = Math.max(scale * 0.86, fit);
+  lines.style.setProperty("--mf-scale", scale.toFixed(4));
 }
 
 async function layOutReciteSheet(sheet) {

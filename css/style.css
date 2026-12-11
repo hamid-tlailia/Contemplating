@@ -7613,3 +7613,103 @@ main#app { transition: opacity .18s ease; }
 .mushaf-reader-overlay .mf-rub small, .mushaf-reader-overlay .mf-rub span { font-size: 11px; }
 .mushaf-reader-overlay .mushaf-folio { padding: 14px 3px; }
 .mushaf-reader-overlay .mf-page { padding: 10px 5px 9px; border-left-width: 2px; border-right-width: 2px; }
+
+/* ── صفحة المصحف بالإطار الأخضر ─────────────────────────────────────────────
+   The page's border as in the green Mushaf: a mint band with a scalloped
+   outer edge, a white page inside a green rule, each surah's head a green
+   band with a white cartouche in its middle, and the ayah's rosette green.
+   The palette is set once here; everything else on the page draws from it
+   (--mf-navy is the frame's line colour, --mf-gold the page's rule). */
+:root {
+  --mf-navy: color-mix(in srgb, #2f7a4f 92%, var(--text));
+  --mf-gold: color-mix(in srgb, #6fb487 90%, var(--text));
+  --mf-paper: color-mix(in srgb, #fbfdf9 88%, var(--surface));
+  --mf-ground: #cfe9d7;
+  --mf-band: #acd9b8;
+  --mf-ayah: #2f8a56;
+  --mf-ink: var(--text);
+  --mf-rule: color-mix(in srgb, #6fb487 60%, transparent);
+}
+/* By night: deep green ground, dark page, the lines lit. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]):not([data-scheme="light"]),
+  :root[data-theme="default"]:not([data-scheme="light"]) {
+    --mf-navy: #8fd4a8; --mf-gold: #4f9a6c;
+    --mf-paper: color-mix(in srgb, var(--surface) 90%, #2f7a4f);
+    --mf-ground: #1d3a29; --mf-band: #285a3d; --mf-ayah: #8fd4a8;
+    --mf-rule: color-mix(in srgb, #4f9a6c 50%, transparent);
+  }
+}
+:root:not([data-theme])[data-scheme="dark"],
+:root[data-theme="default"][data-scheme="dark"],
+:root[data-theme="night"], :root[data-theme="forest"], :root[data-theme="lastthird"] {
+  --mf-navy: #8fd4a8; --mf-gold: #4f9a6c;
+  --mf-paper: color-mix(in srgb, var(--surface) 90%, #2f7a4f);
+  --mf-ground: #1d3a29; --mf-band: #285a3d; --mf-ayah: #8fd4a8;
+  --mf-rule: color-mix(in srgb, #4f9a6c 50%, transparent);
+}
+.mushaf-folio { border-radius: 0; box-shadow: none; }
+/* The ground: mint, its outer edge a row of half-circles on every side
+   (a mask, so the page and its cartouches on top are never clipped). */
+.mf-ground {
+  --r: 3.5px;
+  display: block;
+  border-radius: 0;
+  background: var(--mf-ground);
+  -webkit-mask:
+    radial-gradient(circle at 50% 100%, #000 var(--r), #0000 calc(var(--r) + .6px)) 0 0 / calc(2 * var(--r)) var(--r) round no-repeat,
+    radial-gradient(circle at 50% 0, #000 var(--r), #0000 calc(var(--r) + .6px)) 0 100% / calc(2 * var(--r)) var(--r) round no-repeat,
+    radial-gradient(circle at 100% 50%, #000 var(--r), #0000 calc(var(--r) + .6px)) 0 0 / var(--r) calc(2 * var(--r)) no-repeat round,
+    radial-gradient(circle at 0 50%, #000 var(--r), #0000 calc(var(--r) + .6px)) 100% 0 / var(--r) calc(2 * var(--r)) no-repeat round,
+    linear-gradient(#000 0 0) 50% 50% / calc(100% - 2 * var(--r)) calc(100% - 2 * var(--r)) no-repeat;
+          mask:
+    radial-gradient(circle at 50% 100%, #000 var(--r), #0000 calc(var(--r) + .6px)) 0 0 / calc(2 * var(--r)) var(--r) round no-repeat,
+    radial-gradient(circle at 50% 0, #000 var(--r), #0000 calc(var(--r) + .6px)) 0 100% / calc(2 * var(--r)) var(--r) round no-repeat,
+    radial-gradient(circle at 100% 50%, #000 var(--r), #0000 calc(var(--r) + .6px)) 0 0 / var(--r) calc(2 * var(--r)) no-repeat round,
+    radial-gradient(circle at 0 50%, #000 var(--r), #0000 calc(var(--r) + .6px)) 100% 0 / var(--r) calc(2 * var(--r)) no-repeat round,
+    linear-gradient(#000 0 0) 50% 50% / calc(100% - 2 * var(--r)) calc(100% - 2 * var(--r)) no-repeat;
+}
+/* The page: white, a green rule round it and a fine line inside that. */
+.mf-page {
+  background: var(--mf-paper);
+  border: 1.5px solid var(--mf-navy);
+  box-shadow: inset 0 0 0 2.5px var(--mf-paper), inset 0 0 0 3.5px var(--mf-gold);
+}
+/* The cartouches at the head and foot, and the hizb's tab: green line, a
+   wash of the band's green inside. */
+.mf-cart::after { background: color-mix(in srgb, var(--mf-band) 30%, var(--mf-paper)); }
+.mf-rub { background: color-mix(in srgb, var(--mf-band) 30%, var(--mf-paper)); }
+/* A surah's head on the page: the green band across the line, a white
+   cartouche with pointed ends in its middle, the name in it. */
+.mf-lines .mushaf-surah-frame, .recite-lined .mushaf-surah-frame {
+  height: 1.62em; margin: .1em 0;
+  background: var(--mf-band);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mf-navy) 35%, transparent);
+  color: var(--mf-ink);
+}
+.mf-lines .mushaf-surah-frame::before, .mf-lines .mushaf-surah-frame::after,
+.recite-lined .mushaf-surah-frame::before, .recite-lined .mushaf-surah-frame::after {
+  clip-path: polygon(.9em 0, calc(100% - .9em) 0, 100% 50%, calc(100% - .9em) 100%, .9em 100%, 0 50%);
+}
+.mf-lines .mushaf-surah-frame::before, .recite-lined .mushaf-surah-frame::before {
+  inset: .2em 21%; background: var(--mf-navy);
+}
+.mf-lines .mushaf-surah-frame::after, .recite-lined .mushaf-surah-frame::after {
+  inset: calc(.2em + 1.2px) calc(21% + 2px); background: var(--mf-paper); box-shadow: none;
+}
+/* The ayah's rosette in green - the printed glyph (one font to a page) and
+   the drawn one alike. */
+.mf-lines .mf-end, .mf-lines .mushaf-ayah-mark,
+.recite-lined .mushaf-ayah-mark, .recite-lined.mf-qcf .mushaf-ayah-mark.mf-end { color: var(--mf-ayah); }
+
+/* The wird reader: the whole frame on the screen - a margin at the sides so
+   no edge of it touches the screen's, nothing hung outside the frame where
+   the page's scroll would cut it, and the lines sized to the width and, where
+   the screen is short, to the height too (fitMushafLines). */
+.mushaf-reader-overlay.has-folio .reader-sheet { padding-inline: 4px; }
+.mushaf-reader-overlay .mushaf-folio { padding: 13px 8px 12px; margin: 0; }
+.mushaf-reader-overlay .mf-page { padding: 9px 3px 8px; border-width: 1.5px; }
+.mushaf-reader-overlay .mf-head { top: 0; left: 12px; right: 12px; }
+.mushaf-reader-overlay .mf-foot { transform: none; }
+.mushaf-reader-overlay .mf-rub { top: 0; }
+.mushaf-reader-overlay .mf-lines .mushaf-line { min-height: 1.8em; line-height: 1.8; }
