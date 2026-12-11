@@ -10268,10 +10268,9 @@ const MUSHAF_RUB_STARTS = new Map(["1:1", "2:26", "2:44", "2:60", "2:75", "2:92"
 const JUZ_NAMES = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر",
   "الحادي عشر", "الثاني عشر", "الثالث عشر", "الرابع عشر", "الخامس عشر", "السادس عشر", "السابع عشر", "الثامن عشر", "التاسع عشر", "العشرون",
   "الحادي والعشرون", "الثاني والعشرون", "الثالث والعشرون", "الرابع والعشرون", "الخامس والعشرون", "السادس والعشرون", "السابع والعشرون", "الثامن والعشرون", "التاسع والعشرون", "الثلاثون"];
-const ARABIC_DIGITS = (n) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[d]);
 function rubLabel(rub) {
   const hizb = Math.ceil(rub / 4), q = (rub - 1) % 4;
-  return { head: ["", "ربع", "نصف", "ثلاثة أرباع"][q], hizb: ARABIC_DIGITS(hizb) };
+  return { head: ["", "ربع", "نصف", "ثلاثة أرباع"][q], hizb: shownNumber(hizb) };
 }
 // The frame around a page's lines: the green scalloped ground, the two
 // cartouches at its head, the quarter's tab at its side (where a quarter
@@ -10307,7 +10306,7 @@ function mushafFolio({ page, surahName, juz, rub, body, middle = null, foot = nu
   bottom.className = "mf-foot";
   const num = document.createElement("span");
   num.className = "mf-cart mf-num";
-  num.textContent = page ? ARABIC_DIGITS(page) : "";
+  num.textContent = page ? shownNumber(page) : "";
   if (foot) foot(bottom, num); else bottom.appendChild(num);
   folio.appendChild(bottom);
   return folio;
@@ -10375,9 +10374,10 @@ function buildReaderLines(page, verses, qcf) {
       const span = document.createElement("span");
       const end = w.char_type_name === "end";
       // The ayah's end: its number in a small circle, as in the green
-      // Mushaf (the font's own rosette is kept on the recite page).
+      // Mushaf, in the digits the settings ask for (the font's own rosette
+      // is kept on the recite page).
       span.className = end ? "mf-w mf-end mf-dot" : "mf-w";
-      if (end) span.textContent = ARABIC_DIGITS(ayah);
+      if (end) span.textContent = shownNumber(ayah);
       else if (qcf) span.textContent = w.code_v2 || "";
       else span.textContent = w.text_uthmani || w.text || "";
       r.appendChild(span);
@@ -14842,24 +14842,9 @@ function finishReviewOrChallenge() {
 
 const FONT_SIZES = { small: "1.4rem", medium: "1.8rem", large: "2.2rem", xlarge: "2.6rem" };
 
-// Which of the three frames the printed page wears, to choose among them:
-// ?frame=1, 2 or 3 in the address picks one and this device keeps it.
-const MUSHAF_FRAMES = ["1", "2", "3"];
-function mushafFrameChoice() {
-  let f = null;
-  try { f = new URLSearchParams(location.search).get("frame"); } catch {}
-  if (MUSHAF_FRAMES.includes(f)) {
-    try { localStorage.setItem("tadabbur_mframe", f); } catch {}
-    return f;
-  }
-  try { f = localStorage.getItem("tadabbur_mframe"); } catch {}
-  return MUSHAF_FRAMES.includes(f) ? f : "1";
-}
-
 function applyTheme() {
   const root = document.documentElement;
   root.dataset.theme = state.theme;
-  root.dataset.mframe = mushafFrameChoice();
   // The default theme tracks the phone's light/dark setting; "light"/"dark"
   // pin it instead. The named themes are explicit choices, so they ignore it.
   if (state.colorScheme && state.colorScheme !== "system") {
