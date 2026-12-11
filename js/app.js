@@ -7856,8 +7856,15 @@ function openInfoModal(title, bodyHTML) {
   document.getElementById("info-modal-overlay").classList.remove("modal-closed");
 }
 function closeInfoModal() {
-  document.getElementById("info-modal-overlay").classList.add("modal-closed");
-  document.getElementById("info-modal-actions").classList.add("hidden");
+  const overlay = document.getElementById("info-modal-overlay");
+  overlay.classList.add("modal-closed");
+  // The buttons go once the window has faded, not while it fades - taking
+  // them out at once made the window jump in size as it closed.
+  setTimeout(() => {
+    if (overlay.classList.contains("modal-closed")) {
+      document.getElementById("info-modal-actions").classList.add("hidden");
+    }
+  }, 220);
 }
 on("btn-info-close", "click", closeInfoModal);
 on("info-modal-cancel", "click", closeInfoModal);

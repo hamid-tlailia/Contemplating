@@ -7760,3 +7760,50 @@ body:has(#mushaf-reader-overlay.has-folio:not(.modal-closed)) .theme-fab { left:
 .mushaf-reader-overlay .mf-page { padding: 6px 1px; }
 .mushaf-reader-overlay .mf-head { left: 12px; right: 12px; }
 .mf-lines .mf-dot { width: 1.9em; height: 1.9em; margin-inline: .2em; }
+
+/* الهدف اليومي: the label and the − + stepper never sit on each other; when
+   the row is too narrow the stepper drops under the label instead. */
+.wird-target-row { flex-wrap: wrap; gap: 8px 12px; }
+.wird-target-label { flex: 1 1 auto; white-space: nowrap; }
+.wird-stepper { flex: 0 0 auto; margin-inline-start: auto; gap: 8px; }
+.wird-step {
+  flex: 0 0 36px; min-width: 36px; padding: 0; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.wird-target-value { min-width: 64px; }
+
+/* Closing a sheet or a window: its contents go first and fast, then the
+   shade behind it, so nothing of it is left showing over the page while it
+   fades. Opening is unchanged. */
+.settings-overlay, .info-modal-overlay, .voice-modal-overlay,
+.mushaf-reader-overlay, .tasmee-overlay {
+  transition: opacity .2s ease, visibility 0s linear 0s;
+}
+.settings-overlay.modal-closed, .info-modal-overlay.modal-closed,
+.voice-modal-overlay.modal-closed, .mushaf-reader-overlay.modal-closed,
+.tasmee-overlay.modal-closed {
+  transition: opacity .16s ease, visibility 0s linear .16s;
+}
+.settings-panel, .voice-modal, .info-modal {
+  transition: transform .22s ease, opacity .18s ease;
+}
+.settings-overlay.modal-closed .settings-panel,
+.voice-modal-overlay.modal-closed .voice-modal,
+.info-modal-overlay.modal-closed .info-modal {
+  opacity: 0;
+  transition: transform .16s ease, opacity .1s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-overlay, .info-modal-overlay, .voice-modal-overlay,
+  .mushaf-reader-overlay, .tasmee-overlay,
+  .settings-panel, .voice-modal, .info-modal { transition: none !important; }
+}
+
+/* The recite page's surah head: a taller band and a larger cartouche, with
+   the name in its middle and room for its vowels. */
+.recite-lined .mushaf-surah-frame {
+  height: 2em; margin: .12em -3px; font-size: .78em; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+}
+.recite-lined .mushaf-surah-frame::before { inset: .2em 27%; }
+.recite-lined .mushaf-surah-frame::after { inset: calc(.2em + 1.2px) calc(27% + 1.8px); }
