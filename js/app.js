@@ -10404,7 +10404,7 @@ function fitMushafLines(lines) {
   lines.classList.remove("measuring");
   const avail = lines.clientWidth;
   if (!avail || !widest) return;
-  const scale = Math.min(1.8, (avail / widest) * 0.97);
+  const scale = Math.min(1.8, (avail / widest) * 0.985);
   lines.style.setProperty("--mf-scale", scale.toFixed(4));
 }
 

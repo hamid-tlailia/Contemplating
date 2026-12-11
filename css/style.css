@@ -7725,3 +7725,38 @@ main#app { transition: opacity .18s ease; }
     radial-gradient(ellipse var(--wy) var(--wx) at 0 50%, #000 96%, #0000 100%) 100% 0 / var(--wy) calc(2 * var(--wx)) no-repeat round,
     linear-gradient(#000 0 0) 50% 50% / calc(100% - 2 * var(--wy) + 1px) calc(100% - 2 * var(--wy) + 1px) no-repeat;
 }
+
+/* The wird reader with the printed page: its bar, its progress and its
+   buttons made small, so the page has as much of the screen as it can -
+   and the page itself as wide as the screen, so its lines are as large as
+   the width allows. */
+.mushaf-reader-overlay.has-folio .mushaf-reader-header {
+  min-height: 40px; gap: 6px;
+  padding-top: calc(4px + env(safe-area-inset-top, 0px)); padding-bottom: 4px;
+  padding-left: calc(86px + env(safe-area-inset-left, 0px)); padding-right: 10px;
+}
+.mushaf-reader-overlay.has-folio .mushaf-reader-header .icon-only-btn { width: 32px; height: 32px; }
+.mushaf-reader-overlay.has-folio .mushaf-reader-header .icon-only-btn svg { width: 15px; height: 15px; }
+.mushaf-reader-overlay.has-folio .reader-titles { line-height: 1.25; }
+.mushaf-reader-overlay.has-folio .reader-surah { font-size: 14px; }
+.mushaf-reader-overlay.has-folio #mushaf-reader-page-label { font-size: 11px; }
+.mushaf-reader-overlay.has-folio .reader-wird-pill { padding: 3px 8px; font-size: 11.5px; }
+.mushaf-reader-overlay.has-folio .reader-progress { padding: 2px 12px 6px; }
+.mushaf-reader-overlay.has-folio .reader-progress i { height: 3px; }
+body:has(#mushaf-reader-overlay.has-folio:not(.modal-closed)) .settings-fab {
+  top: calc(4px + env(safe-area-inset-top, 0px)); width: 32px; height: 32px;
+}
+body:has(#mushaf-reader-overlay.has-folio:not(.modal-closed)) .settings-fab svg { width: 16px; height: 16px; }
+body:has(#mushaf-reader-overlay.has-folio:not(.modal-closed)) .theme-fab { left: 50px; }
+.mushaf-reader-overlay.has-folio .reader-sheet {
+  gap: 6px; border-radius: 16px 16px 0 0;
+  padding: 4px 2px calc(8px + env(safe-area-inset-bottom, 0px));
+}
+.mushaf-reader-overlay.has-folio .mushaf-reader-footer { padding-inline: 8px; gap: 8px; }
+.mushaf-reader-overlay.has-folio .reader-nav { width: 42px; height: 42px; }
+.mushaf-reader-overlay.has-folio .reader-nav svg { width: 17px; height: 17px; }
+.mushaf-reader-overlay.has-folio .reader-done { height: 42px; font-size: 15px; }
+.mushaf-reader-overlay .mushaf-folio { padding: 30px 8px 28px; }
+.mushaf-reader-overlay .mf-page { padding: 6px 1px; }
+.mushaf-reader-overlay .mf-head { left: 12px; right: 12px; }
+.mf-lines .mf-dot { width: 1.9em; height: 1.9em; margin-inline: .2em; }
